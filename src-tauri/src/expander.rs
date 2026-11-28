@@ -29,7 +29,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Typed characters kept for matching.
 const BUFFER_LEN: usize = 64;
-/// Marks key events Pasta sends itself, so the listener ignores them.
+/// Marks key events Pasta sends itself, so the listener ignores them
+/// (macOS; on Windows, simulated keys carry the "injected" flag instead).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const OWN_EVENT_MARK: i64 = 0x7061_7374; // "past"
 /// Sent to the picker page, which inserts the snippet.
 const EXPAND_EVENT: &str = "expand";
