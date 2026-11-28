@@ -84,12 +84,14 @@ mod platform {
 
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
     use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, kCFBooleanTrue};
-    use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventTapLocation};
+    use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventTapLocation};
 
     use super::Target;
+    use crate::expander::OWN_EVENT_MARK;
 
-    /// Virtual key code of "V" (kVK_ANSI_V); the same on all layouts.
+    /// Virtual key codes (kVK_…); the same on all keyboard layouts.
     const KEY_V: u16 = 9;
+    const KEY_DELETE: u16 = 51;
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -129,12 +131,28 @@ mod platform {
         false
     }
 
-    pub fn send_paste() {
+    /// Presses and releases a key; marked so the expander ignores it.
+    fn tap_key(code: u16, flags: CGEventFlags) {
         for down in [true, false] {
-            if let Some(event) = CGEvent::new_keyboard_event(None, KEY_V, down) {
-                CGEvent::set_flags(Some(&event), CGEventFlags::MaskCommand);
+            if let Some(event) = CGEvent::new_keyboard_event(None, code, down) {
+                CGEvent::set_flags(Some(&event), flags);
+                CGEvent::set_integer_value_field(
+                    Some(&event),
+                    CGEventField::EventSourceUserData,
+                    OWN_EVENT_MARK,
+                );
                 CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
             }
+        }
+    }
+
+    pub fn send_paste() {
+        tap_key(KEY_V, CGEventFlags::MaskCommand);
+    }
+
+    pub fn send_backspaces(count: usize) {
+        for _ in 0..count {
+            tap_key(KEY_DELETE, CGEventFlags::empty());
         }
     }
 }
@@ -147,8 +165,8 @@ mod platform {
 
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
-            VK_V,
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+            VK_BACK, VK_CONTROL, VK_V,
         },
         WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow},
     };
@@ -169,8 +187,8 @@ mod platform {
         true
     }
 
-    pub fn send_paste() {
-        let key = |vk, up: bool| INPUT {
+    fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+        INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
@@ -181,13 +199,10 @@ mod platform {
                     dwExtraInfo: 0,
                 },
             },
-        };
-        let inputs = [
-            key(VK_CONTROL, false),
-            key(VK_V, false),
-            key(VK_V, true),
-            key(VK_CONTROL, true),
-        ];
+        }
+    }
+
+    fn send(inputs: &[INPUT]) {
         unsafe {
             SendInput(
                 inputs.len() as u32,
@@ -195,6 +210,21 @@ mod platform {
                 size_of::<INPUT>() as i32,
             )
         };
+    }
+
+    pub fn send_backspaces(count: usize) {
+        for _ in 0..count {
+            send(&[key(VK_BACK, false), key(VK_BACK, true)]);
+        }
+    }
+
+    pub fn send_paste() {
+        send(&[
+            key(VK_CONTROL, false),
+            key(VK_V, false),
+            key(VK_V, true),
+            key(VK_CONTROL, true),
+        ]);
     }
 }
 
@@ -209,7 +239,8 @@ mod platform {
         false
     }
     pub fn send_paste() {}
+    pub fn send_backspaces(_count: usize) {}
 }
 
 use platform::send_paste;
-pub use platform::{activate, can_send_keys, frontmost};
+pub use platform::{activate, can_send_keys, frontmost, send_backspaces};

@@ -4,7 +4,7 @@
 //! must surface as a dialog; otherwise the app just seems to do nothing.
 
 use tauri::AppHandle;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 #[cfg(target_os = "macos")]
 const SCREEN_CAPTURE_SETTINGS: &str =
@@ -108,7 +108,7 @@ pub fn request_screen_capture(app: &AppHandle) {
         )
         .title("Bildschirmaufnahme erlauben")
         .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
             "Systemeinstellungen öffnen".into(),
             "Später".into(),
         ))

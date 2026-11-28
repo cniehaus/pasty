@@ -7,6 +7,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { askFields } from "./fields-dialog";
 import {
   type Snippet,
+  choiceVars,
+  inputFields,
   loadLibrary,
   loadSharedSnippets,
   recordUse,
@@ -52,6 +54,42 @@ async function load() {
     // Most used first, then by title.
     .sort((a, b) => b.uses - a.uses || snippetLabel(a.snippet).localeCompare(snippetLabel(b.snippet), "de"));
   filter();
+  // The expander (Rust) watches for these triggers.
+  const triggers = choices.map((c) => c.snippet.trigger.trim()).filter(Boolean);
+  await invoke("set_triggers", { triggers, enabled: library.settings.expandEnabled });
+}
+
+/**
+ * A trigger was typed somewhere; Rust has already deleted it. Asks for input
+ * fields if needed (showing this window), then pastes the snippet.
+ */
+async function expand(trigger: string, separator: string | null) {
+  const c = choices.find((x) => x.snippet.trigger.trim() === trigger);
+  if (!c) return;
+  const { text: template, vars } = c.snippet;
+  busy = true;
+  try {
+    let values: Record<string, string> = {};
+    if (inputFields(template).length > 0 || choiceVars(template, vars).length > 0) {
+      search.value = trigger;
+      filter();
+      await invoke("present_picker");
+      const asked = await askFields(template, vars, "Einfügen");
+      if (asked === null) {
+        // Cancelled: put the trigger back where it was.
+        await invoke("insert_text", { text: trigger + (separator ?? "") });
+        return;
+      }
+      values = asked;
+    }
+    const text = render(template, vars, Date.now(), values);
+    await invoke("insert_text", { text: text + (separator ?? "") });
+    recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length - trigger.length);
+  } catch (e) {
+    console.error(e);
+  } finally {
+    busy = false;
+  }
 }
 
 /** Trigger matches first, then title, then text. */
@@ -187,6 +225,12 @@ $("manage").addEventListener("click", () => {
 void getCurrentWindow().onFocusChanged(({ payload: focused }) => {
   if (!focused && !busy) close(false);
 });
+
+void listen<{ trigger: string; separator: string | null }>("expand", (e) =>
+  void expand(e.payload.trigger, e.payload.separator),
+);
+// Snippets or settings changed (e.g. in the snippets window).
+void listen("settings-changed", () => void load());
 
 void listen("picker-shown", () => {
   search.value = "";

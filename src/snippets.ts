@@ -47,7 +47,7 @@ interface StatsEntry {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-let library: Library = { folders: [], snippets: [], settings: { sharedFolder: "", statsEnabled: true } };
+let library: Library = { folders: [], snippets: [], settings: { sharedFolder: "", statsEnabled: true, expandEnabled: true } };
 let shared: SharedSnippets = { snippets: [], status: "", ok: true };
 let view: View = location.hash === "#einstellungen" ? { kind: "settings" } : { kind: "all" };
 let selectedId: string | null = null;
@@ -435,7 +435,7 @@ function updateDerived(s: Snippet) {
   hint.classList.toggle("error", !!problem);
   hint.textContent =
     problem ||
-    "Einfügen in jedes Programm: ⌘⇧Leertaste (Windows: Strg+Umschalt+Leertaste). Das Ersetzen beim Tippen kommt in einer späteren Version.";
+    "Das Kürzel irgendwo tippen – Pasta ersetzt es durch den Baustein. Oder ⌘⇧Leertaste (Windows: Strg+Umschalt+Leertaste) und suchen.";
 
   const textIssue = isShared(s) ? "" : textProblem(s);
   $("text-problem").hidden = !textIssue;
@@ -636,6 +636,7 @@ async function init() {
   library = await loadLibrary();
   $<HTMLInputElement>("shared-folder").value = library.settings.sharedFolder;
   $<HTMLInputElement>("stats-enabled").checked = library.settings.statsEnabled;
+  $<HTMLInputElement>("expand-enabled").checked = library.settings.expandEnabled;
 
   $("add-folder").addEventListener("click", addFolder);
   $("add-snippet").addEventListener("click", addSnippet);
@@ -672,6 +673,10 @@ async function init() {
   $("open-match-folder").addEventListener("click", () => void invoke("open_match_folder"));
   $("import").addEventListener("click", () => void importFiles());
   $("copy-to-shared").addEventListener("click", () => void copyToShared());
+  $<HTMLInputElement>("expand-enabled").addEventListener("change", (e) => {
+    library.settings.expandEnabled = (e.target as HTMLInputElement).checked;
+    scheduleSave();
+  });
   $<HTMLInputElement>("stats-enabled").addEventListener("change", (e) => {
     library.settings.statsEnabled = (e.target as HTMLInputElement).checked;
     scheduleSave();

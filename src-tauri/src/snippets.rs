@@ -47,6 +47,9 @@ pub struct Settings {
     pub shared_folder: String,
     #[serde(default = "yes")]
     pub stats_enabled: bool,
+    /// Replace triggers (`@@…`) while typing.
+    #[serde(default = "yes")]
+    pub expand_enabled: bool,
 }
 
 fn yes() -> bool {
@@ -58,6 +61,7 @@ impl Default for Settings {
         Self {
             shared_folder: String::new(),
             stats_enabled: true,
+            expand_enabled: true,
         }
     }
 }

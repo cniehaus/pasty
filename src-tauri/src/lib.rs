@@ -9,6 +9,7 @@
 mod capture;
 mod editor;
 mod espanso;
+mod expander;
 mod export;
 mod notice;
 mod overlay;
@@ -262,6 +263,7 @@ pub fn run() {
         .manage(store::ImageStore::default())
         .manage(overlay::OverlayState::default())
         .manage(picker::PickerState::default())
+        .manage(expander::ExpanderState::default())
         .register_uri_scheme_protocol("pasta", |ctx, request| {
             serve_image(ctx.app_handle(), request.uri().path())
         })
@@ -279,6 +281,8 @@ pub fn run() {
             editor::load_annotations,
             editor::start_capture,
             picker::hide_picker,
+            picker::present_picker,
+            expander::set_triggers,
             picker::insert_text,
             snippets::get_library,
             snippets::save_library,
@@ -333,6 +337,8 @@ pub fn run() {
                 "Ganzen Bildschirm aufnehmen",
             );
             register_shortcut(app.handle(), picker_shortcut(), "Baustein einfügen");
+            picker::create_hidden(app.handle());
+            expander::start(app.handle());
             if !notice::screen_capture_allowed() {
                 notice::request_screen_capture(app.handle());
             }
@@ -341,7 +347,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to build Pasta");
 
-    app.run(|app, event| match event {
+    // `_app` is only used on macOS (Reopen).
+    app.run(|_app, event| match event {
         // Keep running in the background when the last window (e.g. the
         // editor) is closed. Only an explicit exit (tray "quit") ends the app.
         RunEvent::ExitRequested {
@@ -353,7 +360,7 @@ pub fn run() {
             has_visible_windows: false,
             ..
         } => notice::info(
-            app,
+            _app,
             "Pasta läuft bereits",
             "Pasta findest du oben rechts in der Menüleiste (Ravioli-Symbol).\n\nBereich aufnehmen: ⌘⇧2",
         ),

@@ -18,20 +18,21 @@ pub struct PickerState {
     target: Mutex<Option<Target>>,
 }
 
-/// Opens the picker over the current app (or brings it to the front).
-pub fn show(app: &AppHandle) {
-    let target = paste::frontmost();
-    *app.state::<PickerState>().target.lock().unwrap() = target;
+/// Remembers the active app as the one to insert into.
+pub fn remember_target(app: &AppHandle) {
+    *app.state::<PickerState>().target.lock().unwrap() = paste::frontmost();
+}
 
-    if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.center();
-        let _ = window.show();
-        crate::notice::bring_to_front(app);
-        let _ = window.set_focus();
-        let _ = window.emit(SHOWN_EVENT, ());
-        return;
+/// Creates the picker window hidden at start, so it can handle
+/// expansions (its page inserts the snippets) before it was ever opened.
+pub fn create_hidden(app: &AppHandle) {
+    if let Err(e) = builder(app).visible(false).build() {
+        log::error!("picker window: {e}");
     }
-    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("picker.html".into()))
+}
+
+fn builder(app: &AppHandle) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
+    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("picker.html".into()))
         .title("Baustein einfügen")
         .inner_size(640.0, 460.0)
         .resizable(false)
@@ -40,14 +41,38 @@ pub fn show(app: &AppHandle) {
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)
         .center()
-        .build();
-    match built {
+}
+
+/// Opens the picker over the current app (or brings it to the front).
+pub fn show(app: &AppHandle) {
+    remember_target(app);
+    present(app);
+}
+
+/// Shows the picker without changing the target app (for input fields of
+/// an expanded trigger).
+fn present(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.center();
+        let _ = window.show();
+        crate::notice::bring_to_front(app);
+        let _ = window.set_focus();
+        let _ = window.emit(SHOWN_EVENT, ());
+        return;
+    }
+    match builder(app).build() {
         Ok(window) => {
             crate::notice::bring_to_front(app);
             let _ = window.set_focus();
         }
         Err(e) => log::error!("picker window: {e}"),
     }
+}
+
+/// Shows the picker for asking input fields; see [`present`].
+#[tauri::command]
+pub fn present_picker(app: AppHandle) {
+    present(&app);
 }
 
 fn hide(app: &AppHandle) {

@@ -39,6 +39,8 @@ export interface Snippet {
 export interface Settings {
   sharedFolder: string;
   statsEnabled: boolean;
+  /** Replace triggers (@@…) while typing. */
+  expandEnabled: boolean;
 }
 
 export interface Library {

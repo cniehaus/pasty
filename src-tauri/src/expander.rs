@@ -1,0 +1,552 @@
+//! Text expansion while typing: Pasta watches the keyboard system-wide and
+//! replaces a snippet's trigger (e.g. `@@gruss`) with its text.
+//!
+//! How it works:
+//! 1. A keyboard listener (macOS: event tap, Windows: low-level keyboard
+//!    hook) passes every typed character to the [`Matcher`].
+//! 2. When the last typed characters are a trigger, Pasta deletes them
+//!    (simulated Backspace) and asks the picker page to insert the snippet:
+//!    it fills in variables, asks for input fields if there are any, and
+//!    pastes the text (see [`crate::picker`], [`crate::paste`]).
+//!
+//! Only typed characters are kept, at most [`BUFFER_LEN`], and only in
+//! memory. macOS sends no key events from password fields ("secure input").
+//!
+//! A trigger fires as soon as it is complete. If it is the start of a longer
+//! trigger (`@@mfg` and `@@mfg2`), it waits for a space or punctuation.
+
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Typed characters kept for matching.
+const BUFFER_LEN: usize = 64;
+/// Marks key events Pasta sends itself, so the listener ignores them.
+pub const OWN_EVENT_MARK: i64 = 0x7061_7374; // "past"
+/// Sent to the picker page, which inserts the snippet.
+const EXPAND_EVENT: &str = "expand";
+
+/// A complete trigger was typed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Hit {
+    pub trigger: String,
+    /// Space or punctuation typed after an ambiguous trigger; it was
+    /// deleted along with the trigger and is typed again after the text.
+    pub separator: Option<String>,
+}
+
+/// What the keyboard listener reports.
+#[derive(Debug)]
+pub enum Key {
+    /// Characters produced by a key press.
+    Text(String),
+    Backspace,
+    /// Anything that moves the cursor or ends the input: arrows, Enter,
+    /// Escape, shortcuts with Cmd/Ctrl, mouse clicks.
+    Reset,
+}
+
+/// Finds triggers at the end of what was typed.
+#[derive(Debug, Default)]
+pub struct Matcher {
+    buffer: String,
+    triggers: Vec<String>,
+    /// Complete trigger that is also the start of a longer one.
+    pending: Option<String>,
+}
+
+fn is_separator(c: char) -> bool {
+    c.is_whitespace() || (c.is_ascii_punctuation() && c != '@' && c != '_')
+}
+
+impl Matcher {
+    pub fn set_triggers(&mut self, mut triggers: Vec<String>) {
+        triggers.retain(|t| !t.trim().is_empty());
+        // Longest first, so "@@mfg2" wins over "@@mfg".
+        triggers.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
+        triggers.dedup();
+        self.triggers = triggers;
+        self.reset();
+    }
+
+    pub fn reset(&mut self) {
+        self.buffer.clear();
+        self.pending = None;
+    }
+
+    pub fn feed(&mut self, key: Key) -> Option<Hit> {
+        match key {
+            Key::Reset => {
+                self.reset();
+                None
+            }
+            Key::Backspace => {
+                self.buffer.pop();
+                self.pending = None;
+                None
+            }
+            Key::Text(text) => {
+                let mut hit = None;
+                for c in text.chars() {
+                    if let Some(h) = self.feed_char(c) {
+                        hit = Some(h);
+                    }
+                }
+                hit
+            }
+        }
+    }
+
+    fn feed_char(&mut self, c: char) -> Option<Hit> {
+        if let Some(trigger) = self.pending.take()
+            && is_separator(c)
+            && self.buffer.ends_with(&trigger)
+        {
+            self.buffer.clear();
+            return Some(Hit {
+                trigger,
+                separator: Some(c.to_string()),
+            });
+        }
+        self.buffer.push(c);
+        if self.buffer.chars().count() > BUFFER_LEN {
+            let cut = self.buffer.char_indices().nth(1).map_or(0, |(i, _)| i);
+            self.buffer.drain(..cut);
+        }
+        let trigger = self
+            .triggers
+            .iter()
+            .find(|t| self.buffer.ends_with(t.as_str()))?
+            .clone();
+        let longer = self
+            .triggers
+            .iter()
+            .any(|t| t.len() > trigger.len() && t.starts_with(&trigger));
+        if longer {
+            self.pending = Some(trigger);
+            None
+        } else {
+            self.buffer.clear();
+            Some(Hit {
+                trigger,
+                separator: None,
+            })
+        }
+    }
+}
+
+/// Shared between the listener thread and the commands.
+#[derive(Default)]
+pub struct ExpanderState {
+    matcher: Mutex<Matcher>,
+    enabled: AtomicBool,
+    /// Set while Pasta deletes and pastes; keys are ignored meanwhile.
+    busy: AtomicBool,
+}
+
+/// Starts the keyboard listener on its own thread (runs for the app's life).
+pub fn start(app: &AppHandle) {
+    let app = app.clone();
+    thread::Builder::new()
+        .name("pasta-expander".into())
+        .spawn(move || platform::listen(app))
+        .expect("expander thread");
+}
+
+/// Called by the listener for every key press.
+fn on_key(app: &AppHandle, key: Key) {
+    let state = app.state::<ExpanderState>();
+    if !state.enabled.load(Ordering::Relaxed) || state.busy.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(hit) = state.matcher.lock().unwrap().feed(key) else {
+        return;
+    };
+    state.busy.store(true, Ordering::Relaxed);
+    let app = app.clone();
+    // Never block the listener: macOS disables slow event taps.
+    thread::spawn(move || {
+        crate::picker::remember_target(&app);
+        let count = hit.trigger.chars().count() + usize::from(hit.separator.is_some());
+        crate::paste::send_backspaces(count);
+        thread::sleep(Duration::from_millis(40));
+        let _ = app.emit_to("picker", EXPAND_EVENT, &hit);
+        app.state::<ExpanderState>()
+            .busy
+            .store(false, Ordering::Relaxed);
+    });
+}
+
+/// The picker page sends the triggers of all usable snippets after loading
+/// them, and whether expansion is switched on.
+#[tauri::command]
+pub fn set_triggers(app: AppHandle, triggers: Vec<String>, enabled: bool) {
+    let state = app.state::<ExpanderState>();
+    state.matcher.lock().unwrap().set_triggers(triggers);
+    state.enabled.store(enabled, Ordering::Relaxed);
+}
+
+// ---------------------------------------------------------------- macOS ---
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::{ffi::c_void, ptr::NonNull, sync::OnceLock, thread, time::Duration};
+
+    use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes};
+    use objc2_core_graphics::{
+        CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
+        CGEventTapPlacement, CGEventTapProxy, CGEventType, CGPreflightListenEventAccess,
+        CGRequestListenEventAccess,
+    };
+    use tauri::AppHandle;
+
+    use super::{Key, OWN_EVENT_MARK, on_key};
+
+    /// Key codes (kVK_…) that end the current word or move the cursor.
+    const RESET_KEYS: [i64; 11] = [36, 48, 53, 76, 115, 116, 119, 121, 123, 124, 125];
+    const KEY_DELETE: i64 = 51;
+    const KEY_UP: i64 = 126;
+
+    struct Tap {
+        app: AppHandle,
+        port: OnceLock<CFRetained<CFMachPort>>,
+    }
+    // The tap is only used on the listener thread.
+    unsafe impl Send for Tap {}
+    unsafe impl Sync for Tap {}
+
+    pub fn listen(app: AppHandle) {
+        // Listening needs "Input Monitoring"; ask once, then wait for it.
+        if !CGPreflightListenEventAccess() {
+            CGRequestListenEventAccess();
+        }
+        loop {
+            if CGPreflightListenEventAccess() && run_tap(&app) {
+                return;
+            }
+            thread::sleep(Duration::from_secs(5));
+        }
+    }
+
+    /// Creates the event tap and runs it; returns false if that failed.
+    fn run_tap(app: &AppHandle) -> bool {
+        let tap: &'static Tap = Box::leak(Box::new(Tap {
+            app: app.clone(),
+            port: OnceLock::new(),
+        }));
+        let mask = (1u64 << CGEventType::KeyDown.0)
+            | (1u64 << CGEventType::LeftMouseDown.0)
+            | (1u64 << CGEventType::RightMouseDown.0);
+        let port = unsafe {
+            CGEvent::tap_create(
+                CGEventTapLocation::SessionEventTap,
+                CGEventTapPlacement::HeadInsertEventTap,
+                CGEventTapOptions::ListenOnly,
+                mask,
+                Some(callback),
+                tap as *const Tap as *mut c_void,
+            )
+        };
+        let Some(port) = port else {
+            log::warn!("expander: event tap not available");
+            return false;
+        };
+        let Some(source) = CFMachPort::new_run_loop_source(None, Some(&port), 0) else {
+            return false;
+        };
+        let Some(run_loop) = CFRunLoop::current() else {
+            return false;
+        };
+        run_loop.add_source(Some(&source), unsafe { kCFRunLoopCommonModes });
+        CGEvent::tap_enable(&port, true);
+        let _ = tap.port.set(port);
+        log::info!("expander: listening");
+        CFRunLoop::run();
+        true
+    }
+
+    unsafe extern "C-unwind" fn callback(
+        _proxy: CGEventTapProxy,
+        kind: CGEventType,
+        event: NonNull<CGEvent>,
+        user_info: *mut c_void,
+    ) -> *mut CGEvent {
+        let tap = unsafe { &*(user_info as *const Tap) };
+        let event_ref = unsafe { event.as_ref() };
+        match kind {
+            // macOS switches off taps that are too slow; switch it on again.
+            CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
+                if let Some(port) = tap.port.get() {
+                    CGEvent::tap_enable(port, true);
+                }
+            }
+            CGEventType::LeftMouseDown | CGEventType::RightMouseDown => {
+                on_key(&tap.app, Key::Reset)
+            }
+            CGEventType::KeyDown => {
+                let own = CGEvent::integer_value_field(
+                    Some(event_ref),
+                    CGEventField::EventSourceUserData,
+                );
+                if own != OWN_EVENT_MARK {
+                    on_key(&tap.app, key_of(event_ref));
+                }
+            }
+            _ => {}
+        }
+        event.as_ptr()
+    }
+
+    fn key_of(event: &CGEvent) -> Key {
+        let code = CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventKeycode);
+        let flags = CGEvent::flags(Some(event));
+        if flags.intersects(CGEventFlags::MaskCommand | CGEventFlags::MaskControl) {
+            return Key::Reset;
+        }
+        if code == KEY_DELETE {
+            return Key::Backspace;
+        }
+        if code == KEY_UP || RESET_KEYS.contains(&code) {
+            return Key::Reset;
+        }
+        let mut buffer = [0u16; 8];
+        let mut length = 0;
+        unsafe {
+            CGEvent::keyboard_get_unicode_string(
+                Some(event),
+                buffer.len() as _,
+                &mut length,
+                buffer.as_mut_ptr(),
+            )
+        };
+        let text = String::from_utf16_lossy(&buffer[..(length as usize).min(buffer.len())]);
+        // Control characters (e.g. from function keys) end the word.
+        if text.is_empty() || text.chars().any(char::is_control) {
+            Key::Reset
+        } else {
+            Key::Text(text)
+        }
+    }
+}
+
+// -------------------------------------------------------------- Windows ---
+
+#[cfg(target_os = "windows")]
+mod platform {
+    use std::{ptr::null, sync::OnceLock};
+
+    use tauri::AppHandle;
+    use windows_sys::Win32::{
+        Foundation::{LPARAM, LRESULT, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Input::KeyboardAndMouse::{
+                GetAsyncKeyState, GetKeyboardLayout, ToUnicodeEx, VK_BACK, VK_CAPITAL, VK_CONTROL,
+                VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT,
+                VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP,
+            },
+            WindowsAndMessaging::{
+                CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+                KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, SetWindowsHookExW, WH_KEYBOARD_LL,
+                WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+            },
+        },
+    };
+
+    use super::{Key, on_key};
+
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+
+    pub fn listen(app: AppHandle) {
+        let _ = APP.set(app);
+        unsafe {
+            let module = GetModuleHandleW(null());
+            let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), module, 0);
+            let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), module, 0);
+            if keyboard.is_null() || mouse.is_null() {
+                log::error!("expander: keyboard hook not available");
+                return;
+            }
+            log::info!("expander: listening");
+            // Hooks are called through this thread's message loop.
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
+        }
+    }
+
+    fn pressed(vk: u16) -> bool {
+        unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+    }
+
+    unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let message = wparam as u32;
+        if code >= 0 && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) {
+            let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+            // Ignore simulated keys (Pasta's own and other tools').
+            if info.flags & LLKHF_INJECTED == 0
+                && let Some(app) = APP.get()
+            {
+                on_key(app, key_of(info));
+            }
+        }
+        unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+    }
+
+    unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let message = wparam as u32;
+        if code >= 0
+            && (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN)
+            && let Some(app) = APP.get()
+        {
+            on_key(app, Key::Reset);
+        }
+        unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+    }
+
+    fn key_of(info: &KBDLLHOOKSTRUCT) -> Key {
+        let vk = info.vkCode as u16;
+        if vk == VK_BACK {
+            return Key::Backspace;
+        }
+        let resets = [
+            VK_RETURN, VK_TAB, VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_HOME, VK_END,
+            VK_PRIOR, VK_NEXT, VK_DELETE, VK_LWIN, VK_RWIN,
+        ];
+        if resets.contains(&vk) {
+            return Key::Reset;
+        }
+        let ctrl = pressed(VK_CONTROL);
+        let alt = pressed(VK_MENU);
+        // Ctrl without Alt is a shortcut. Ctrl+Alt is AltGr (e.g. @ on
+        // German keyboards) and produces characters.
+        if ctrl && !alt {
+            return Key::Reset;
+        }
+        let mut state = [0u8; 256];
+        for key in [VK_SHIFT, VK_CONTROL, VK_MENU] {
+            if pressed(key) {
+                state[key as usize] = 0x80;
+            }
+        }
+        if unsafe { GetAsyncKeyState(VK_CAPITAL as i32) } & 1 != 0 {
+            state[VK_CAPITAL as usize] = 0x01;
+        }
+        let layout = unsafe {
+            GetKeyboardLayout(GetWindowThreadProcessId(
+                GetForegroundWindow(),
+                std::ptr::null_mut(),
+            ))
+        };
+        let mut buffer = [0u16; 8];
+        // Flag 4: don't change the keyboard state, so dead keys (^, ´)
+        // keep working in the app.
+        let n = unsafe {
+            ToUnicodeEx(
+                info.vkCode,
+                info.scanCode,
+                state.as_ptr(),
+                buffer.as_mut_ptr(),
+                buffer.len() as i32,
+                4,
+                layout,
+            )
+        };
+        if n <= 0 {
+            // No character (Shift alone, F-keys …) or a dead key: no change.
+            return Key::Text(String::new());
+        }
+        let text = String::from_utf16_lossy(&buffer[..n as usize]);
+        if text.chars().any(char::is_control) {
+            Key::Reset
+        } else {
+            Key::Text(text)
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod platform {
+    pub fn listen(_app: tauri::AppHandle) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn matcher(triggers: &[&str]) -> Matcher {
+        let mut m = Matcher::default();
+        m.set_triggers(triggers.iter().map(|t| t.to_string()).collect());
+        m
+    }
+
+    fn typed(m: &mut Matcher, text: &str) -> Option<Hit> {
+        let mut hit = None;
+        for c in text.chars() {
+            if let Some(h) = m.feed(Key::Text(c.to_string())) {
+                hit = Some(h);
+            }
+        }
+        hit
+    }
+
+    #[test]
+    fn fires_when_complete() {
+        let mut m = matcher(&["@@gruss"]);
+        assert_eq!(typed(&mut m, "Hallo @@grus"), None);
+        assert_eq!(
+            typed(&mut m, "s"),
+            Some(Hit {
+                trigger: "@@gruss".into(),
+                separator: None
+            })
+        );
+        // Buffer is cleared: typing on doesn't fire again.
+        assert_eq!(typed(&mut m, " x"), None);
+    }
+
+    #[test]
+    fn backspace_and_reset() {
+        let mut m = matcher(&["@@ab"]);
+        typed(&mut m, "@@ax");
+        m.feed(Key::Backspace);
+        assert!(typed(&mut m, "b").is_some());
+        typed(&mut m, "@@a");
+        m.feed(Key::Reset);
+        assert_eq!(typed(&mut m, "b"), None);
+    }
+
+    #[test]
+    fn ambiguous_waits_for_separator() {
+        let mut m = matcher(&["@@mfg", "@@mfg2"]);
+        assert_eq!(typed(&mut m, "@@mfg"), None);
+        assert_eq!(
+            typed(&mut m, " "),
+            Some(Hit {
+                trigger: "@@mfg".into(),
+                separator: Some(" ".into())
+            })
+        );
+        assert_eq!(
+            typed(&mut m, "@@mfg2"),
+            Some(Hit {
+                trigger: "@@mfg2".into(),
+                separator: None
+            })
+        );
+    }
+
+    #[test]
+    fn long_input_is_trimmed() {
+        let mut m = matcher(&["@@x"]);
+        typed(&mut m, &"ä".repeat(200));
+        assert!(typed(&mut m, "@@x").is_some());
+    }
+}
