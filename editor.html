@@ -30,6 +30,7 @@
             <button role="menuitem" data-help="guide">Anleitung (Webseite)</button>
             <button role="menuitem" data-help="logs">Protokoll öffnen</button>
             <hr />
+            <button role="menuitem" data-help="settings">Einstellungen …</button>
             <button role="menuitem" data-help="about">Über Pasta …</button>
           </div>
         </div>
@@ -168,12 +169,8 @@
 
         <div class="row" data-for="stamp">
           <span class="label">Inhalt</span>
-          <div class="choice-list" role="radiogroup" aria-label="Stempelinhalt">
-            <button data-stamp-kind="datetime"><span>Datum und Uhrzeit</span><span class="preview"></span></button>
-            <button data-stamp-kind="time"><span>Uhrzeit</span><span class="preview"></span></button>
-            <button data-stamp-kind="date"><span>Datum</span><span class="preview"></span></button>
-            <button data-stamp-kind="longdate"><span>Langes Datum</span><span class="preview"></span></button>
-          </div>
+          <div class="choice-list" id="stamp-templates" role="radiogroup" aria-label="Stempelinhalt"></div>
+          <button id="edit-templates" class="link-button">Vorlagen bearbeiten …</button>
         </div>
 
         <div class="row" data-for="stamp">

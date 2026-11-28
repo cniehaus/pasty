@@ -27,11 +27,11 @@ import {
   fontSize,
   markerRadius,
   pixelBlockSize,
-  stampText,
   redactBlurRadius,
   strokeWidth,
   textFontSize,
 } from "./model";
+import { fillTemplate } from "../stamp";
 
 export const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 export const TEXT_LINE_HEIGHT = 1.2;
@@ -767,7 +767,9 @@ export class AnnotationCanvas {
     const halo = (width: number): Konva.ShapeConfig =>
       light ? {} : { shadowColor: "#ffffff", shadowBlur: width, shadowOpacity: 1, perfectDrawEnabled: false };
     const text = new Konva.Text({
-      text: stampText(s.stampKind, s.time),
+      text: fillTemplate(s.stampTemplate, s.time),
+      align: "center",
+      lineHeight: TEXT_LINE_HEIGHT,
       fontSize: size,
       fontFamily: FONT_FAMILY,
       fontStyle: "bold",

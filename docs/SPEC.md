@@ -92,7 +92,7 @@ geplant).
 | Phase | Inhalt |
 | --- | --- |
 | **1 – MVP** | Bereichsaufnahme, Editor mit Nummernmarkern und Text, Kopieren/Speichern |
-| **2 – Editor ausbauen** | ✅ Pfeil/Linie (Anfang und Ende getrennt wählbar: keine Spitze, gefülltes Dreieck, offene Spitze, Punkt), ✅ Lupe als Werkzeug (Zoom-Kreis an Ort und Stelle, 1,5×/2×/3×, optional Rest unscharf), ✅ Nummernmarker mit Zeigerlinie, ✅ Rahmen zum Einkreisen (Rechteck/Ellipse), ✅ Unkenntlichmachen (Pixeln/Unschärfe/Schwärzen; auch Lupen zeigen nur die unkenntliche Fassung), ✅ Betonen (Bereich hell, Rest abgedunkelt), ✅ Buchstaben-Marker (A–Z), Sprechblasen, ✅ Zuschneiden (Frei/Original/1:1/4:3/16:9, zerstörungsfrei), ✅ **Timer-Aufnahme** (3 s und 10 s; nach Ablauf wird der Bildschirm eingefroren, dann Bereich markieren – damit lassen sich z. B. aufgeklappte Menüs aufnehmen), **Lupe** im Auswahl-Overlay (vergrößerter Ausschnitt mit Pixelraster für pixelgenaues Markieren), ✅ ganzer Bildschirm (⌘⇧1 bzw. ↩ im Overlay), ✅ Editor mit Werkzeugen links, Einstellungen rechts und Miniaturleiste der letzten 20 Aufnahmen, Collage aus mehreren Aufnahmen, ✅ Fensteraufnahme (Klick auf ein Fenster im Auswahlmodus), ✅ Text mit Hintergrund (Ohne/Kontur/Weiß/Farbig) und fett/kursiv |
+| **2 – Editor ausbauen** | ✅ Pfeil/Linie (Anfang und Ende getrennt wählbar: keine Spitze, gefülltes Dreieck, offene Spitze, Punkt), ✅ Lupe als Werkzeug (Zoom-Kreis an Ort und Stelle, 1,5×/2×/3×, optional Rest unscharf), ✅ Nummernmarker mit Zeigerlinie, ✅ Rahmen zum Einkreisen (Rechteck/Ellipse), ✅ Unkenntlichmachen (Pixeln/Unschärfe/Schwärzen; auch Lupen zeigen nur die unkenntliche Fassung), ✅ Betonen (Bereich hell, Rest abgedunkelt), ✅ Buchstaben-Marker (A–Z), Sprechblasen, ✅ Zuschneiden (Frei/Original/1:1/4:3/16:9, zerstörungsfrei), ✅ **Timer-Aufnahme** (3 s und 10 s; nach Ablauf wird der Bildschirm eingefroren, dann Bereich markieren – damit lassen sich z. B. aufgeklappte Menüs aufnehmen), **Lupe** im Auswahl-Overlay (vergrößerter Ausschnitt mit Pixelraster für pixelgenaues Markieren), ✅ ganzer Bildschirm (⌘⇧1 bzw. ↩ im Overlay), ✅ Editor mit Werkzeugen links, Einstellungen rechts und Miniaturleiste der letzten 20 Aufnahmen, Collage aus mehreren Aufnahmen, ✅ Fensteraufnahme (Klick auf ein Fenster im Auswahlmodus), ✅ Text mit Hintergrund (Ohne/Kontur/Weiß/Farbig) und fett/kursiv, ✅ Stempel (Datum/Uhrzeit, eigene und gemeinsame Vorlagen mit Platzhaltern, Einstellungsfenster ⌘,) |
 | **3 – Textbausteine** | Systemweite Textexpansion mit Kürzeln im Format `@@kürzel`, Platzhalter (Datum, Uhrzeit …), Auswahlfenster per Tastenkürzel |
 | **4 – Clipboard-Verlauf** | Verlauf für Texte und Bilder, inkl. Screenshots aus Pasta |
 | **5 – Gemeinsame Nutzung** | Gemeinsame Bausteine aus einer Datei auf dem Netzlaufwerk (zusätzlich zu privaten), Platzhalter aus einem Benutzerprofil (`{Name}`, `{Funktion}`) |
@@ -124,3 +124,20 @@ geplant).
   korrekt ankommen.
 - Reife der Rust-Crates für Aufnahme, Hotkeys und Tastatur-Hooks wird vor
   Beginn der jeweiligen Phase geprüft.
+
+## Stempelvorlagen
+
+Vorlagen sind Text mit Platzhaltern, die beim Stempeln ersetzt werden: `{datum}`, `{uhrzeit}`, `{datum-lang}`, `{wochentag}`, `{jahr}` (unbekannte bleiben stehen; neue Platzhalter in `src/stamp.ts`). Zeilenumbrüche sind erlaubt. Ein Stempel speichert den Vorlagentext und den Zeitpunkt des Setzens.
+
+- **Eingebaut:** Datum und Uhrzeit, Uhrzeit, Datum, Langes Datum.
+- **Eigene:** im Einstellungsfenster (⌘, bzw. Strg+,), gespeichert in `settings.json` im Konfigurationsordner der App.
+- **Gemeinsame:** Pasta liest `Pasta-Vorlagen.json` aus einem wählbaren Ordner (z. B. NAS) beim Öffnen des Editors und nach Änderungen der Einstellungen. Die letzte erfolgreich gelesene Kopie wird zwischengespeichert und gilt, wenn der Ordner nicht erreichbar ist. Die Datei lässt sich im Einstellungsfenster aus den eigenen Vorlagen erzeugen.
+
+```json
+{
+  "vorlagen": [
+    { "name": "Eingang", "text": "EINGEGANGEN\n{datum}" },
+    { "name": "Geprüft", "text": "Geprüft am {datum-lang}" }
+  ]
+}
+```

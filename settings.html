@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Einstellungen</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/settings.css" />
+    <script type="module" src="/src/settings.ts"></script>
+  </head>
+  <body>
+    <main class="settings">
+      <section>
+        <h2>Eigene Stempelvorlagen</h2>
+        <p class="hint">
+          Vorlagen erscheinen im Editor beim Werkzeug „Stempel“. Platzhalter werden beim Stempeln ersetzt;
+          ein Klick fügt sie in die Vorlage ein. Zeilenumbrüche sind erlaubt.
+        </p>
+        <div class="placeholders" id="placeholders"></div>
+        <div class="templates" id="templates"></div>
+        <div class="actions">
+          <button id="add" class="button">Vorlage hinzufügen</button>
+          <button id="export" class="button" title="Speichert die eigenen Vorlagen als Pasta-Vorlagen.json, z. B. für den gemeinsamen Ordner">
+            Als Datei für den gemeinsamen Ordner speichern …
+          </button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Gemeinsame Vorlagen</h2>
+        <p class="hint">
+          Pasta liest die Datei <code>Pasta-Vorlagen.json</code> aus diesem Ordner, z. B. auf dem NAS der Verwaltung.
+          Ist der Ordner nicht erreichbar, gelten die zuletzt gelesenen Vorlagen.
+        </p>
+        <div class="folder">
+          <input id="folder" type="text" spellcheck="false" placeholder="Kein Ordner gewählt" aria-label="Gemeinsamer Ordner" />
+          <button id="pick" class="button">Auswählen …</button>
+          <button id="reload" class="button" title="Datei neu einlesen">Neu laden</button>
+        </div>
+        <p class="status" id="status"></p>
+        <div class="templates readonly" id="shared"></div>
+      </section>
+    </main>
+  </body>
+</html>

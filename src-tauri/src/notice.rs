@@ -139,7 +139,7 @@ pub fn open_url(target: &str) {
 /// Menu bar apps are not frontmost by default; dialogs would open behind
 /// the active app.
 #[cfg(target_os = "macos")]
-fn bring_to_front(app: &AppHandle) {
+pub(crate) fn bring_to_front(app: &AppHandle) {
     let _ = app.run_on_main_thread(|| {
         if let Some(mtm) = objc2::MainThreadMarker::new() {
             objc2_app_kit::NSApplication::sharedApplication(mtm).activate();
@@ -148,4 +148,4 @@ fn bring_to_front(app: &AppHandle) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn bring_to_front(_app: &AppHandle) {}
+pub(crate) fn bring_to_front(_app: &AppHandle) {}

@@ -8,6 +8,14 @@ import { storedImageUrl } from "../images";
 import { AnnotationCanvas, FONT_FAMILY, TEXT_LINE_HEIGHT, textPadding, type Point } from "./canvas";
 import { History } from "./history";
 import {
+  type Template,
+  BUILTIN_TEMPLATES,
+  fillTemplate,
+  loadSettings,
+  loadSharedTemplates,
+  templateLabel,
+} from "../stamp";
+import {
   type Annotation,
   type FrameShape,
   type Head,
@@ -17,7 +25,6 @@ import {
   type RedactMode,
   type Size,
   type StampBackground,
-  type StampKind,
   type Style,
   type TextBackground,
   type TextNote,
@@ -37,7 +44,6 @@ import {
   newId,
   nextMarkerLabel,
   spanRect,
-  stampText,
   styleFor,
   translate,
 } from "./model";
@@ -83,7 +89,7 @@ const TOOL_HINTS: Record<Tool, string> = {
   redact: "Ziehen macht einen Bereich unkenntlich. Schwärzen ist am sichersten.",
   magnifier: "Klicken setzt eine Lupe. An den Ecken ziehen ändert die Größe.",
   highlight: "Ziehen markiert einen Bereich wie mit einem Leuchtstift. Die Schrift darunter bleibt lesbar.",
-  stamp: "Klicken setzt einen Stempel mit Datum und/oder Uhrzeit von jetzt.",
+  stamp: "Klicken setzt einen Stempel. Datum und Uhrzeit sind die von jetzt. Eigene Vorlagen gibt es in den Einstellungen (⌘,).",
   crop: "Rahmen an den Anfassern anpassen oder verschieben. ↩ übernimmt, Esc bricht ab. Beschriftungen außerhalb bleiben erhalten.",
 };
 
@@ -94,6 +100,9 @@ const SIZE_LABELS: Partial<Record<Kind, string>> = {
   redact: "Stärke",
   magnifier: "Ring",
 };
+
+/** Stamp templates from the settings, in the order shown. */
+let stampGroups: { title: string; templates: readonly Template[] }[] = [{ title: "", templates: BUILTIN_TEMPLATES }];
 
 const docs: Doc[] = [];
 let doc: Doc | null = null;
@@ -520,7 +529,7 @@ function onBackgroundClick(p: Point) {
         y: p.y,
         color,
         size,
-        stampKind: style.stampKind,
+        stampTemplate: style.stampTemplate,
         stampBackground: style.stampBackground,
         time: Date.now(),
       },
@@ -758,7 +767,11 @@ function buildPanels() {
   on("[data-marker-kind]", (el) => setStyle({ markerKind: el.dataset.markerKind as MarkerKind }));
   on("[data-redact-mode]", (el) => setStyle({ redactMode: el.dataset.redactMode as RedactMode }));
   on("[data-zoom]", (el) => setStyle({ zoom: Number(el.dataset.zoom) }));
-  on("[data-stamp-kind]", (el) => setStyle({ stampKind: el.dataset.stampKind as StampKind }));
+  $("#stamp-templates").addEventListener("click", (e) => {
+    const button = (e.target as HTMLElement).closest<HTMLElement>("[data-stamp-template]");
+    if (button) setStyle({ stampTemplate: button.dataset.stampTemplate });
+  });
+  $("#edit-templates").addEventListener("click", () => void invoke("show_settings"));
   on("[data-stamp-background]", (el) => setStyle({ stampBackground: el.dataset.stampBackground as StampBackground }));
   on("[data-text-background]", (el) => setStyle({ textBackground: el.dataset.textBackground as TextBackground }));
   $("#bold").addEventListener("click", () => setStyle({ bold: !style.bold }));
@@ -807,7 +820,12 @@ function setupHelpMenu() {
     menu.hidden = !open;
     button.setAttribute("aria-expanded", String(open));
   };
-  const commands: Record<string, string> = { guide: "open_help", logs: "open_logs", about: "show_about" };
+  const commands: Record<string, string> = {
+    guide: "open_help",
+    logs: "open_logs",
+    about: "show_about",
+    settings: "show_settings",
+  };
 
   button.addEventListener("click", () => setOpen(menu.hasAttribute("hidden")));
   menu.querySelectorAll<HTMLButtonElement>("[data-help]").forEach((item) =>
@@ -883,12 +901,12 @@ function updatePanels() {
   check("[data-shape]", (el) => el.dataset.shape === style.shape);
   check("[data-redact-mode]", (el) => el.dataset.redactMode === style.redactMode);
   check("[data-marker-kind]", (el) => el.dataset.markerKind === style.markerKind);
-  check("[data-stamp-kind]", (el) => el.dataset.stampKind === style.stampKind);
+  check("[data-stamp-template]", (el) => el.dataset.stampTemplate === style.stampTemplate);
   // Previews show the selected stamp's moment, else now.
   const current = selected();
   const stampTime = current?.kind === "stamp" ? current.time : Date.now();
-  document.querySelectorAll<HTMLElement>("[data-stamp-kind] .preview").forEach((el) => {
-    el.textContent = stampText(el.parentElement!.dataset.stampKind as StampKind, stampTime);
+  document.querySelectorAll<HTMLElement>("[data-stamp-template] .preview").forEach((el) => {
+    el.textContent = fillTemplate(el.parentElement!.dataset.stampTemplate!, stampTime);
   });
   check("[data-stamp-background]", (el) => el.dataset.stampBackground === style.stampBackground);
   check("[data-text-background]", (el) => el.dataset.textBackground === style.textBackground);
@@ -973,6 +991,9 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && key === "c") {
     e.preventDefault();
     void copyToClipboard();
+  } else if (mod && key === ",") {
+    e.preventDefault();
+    void invoke("show_settings");
   } else if (mod && key === "s") {
     e.preventDefault();
     void (e.shiftKey ? saveAs() : saveTo(defaultFileName()));
@@ -990,11 +1011,54 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+// -------------------------------------------------------- stamp templates ---
+
+/** Loads own and shared templates and rebuilds the list in the panel. */
+async function loadStampTemplates() {
+  const [settings, shared] = await Promise.all([loadSettings(), loadSharedTemplates()]);
+  const usable = (list: Template[]) => list.filter((t) => t.text.trim());
+  stampGroups = [
+    { title: "", templates: BUILTIN_TEMPLATES },
+    { title: "Eigene Vorlagen", templates: usable(settings.templates) },
+    { title: "Gemeinsame Vorlagen", templates: usable(shared.templates) },
+  ];
+  renderStampTemplates();
+}
+
+function renderStampTemplates() {
+  const list = $("#stamp-templates");
+  list.replaceChildren();
+  for (const group of stampGroups) {
+    if (group.templates.length === 0) continue;
+    if (group.title) {
+      const heading = document.createElement("span");
+      heading.className = "choice-heading";
+      heading.textContent = group.title;
+      list.append(heading);
+    }
+    for (const t of group.templates) {
+      const button = document.createElement("button");
+      button.dataset.stampTemplate = t.text;
+      const name = document.createElement("span");
+      name.textContent = templateLabel(t);
+      const preview = document.createElement("span");
+      preview.className = "preview";
+      button.append(name, preview);
+      list.append(button);
+    }
+  }
+  updatePanels();
+}
+
 // ----------------------------------------------------------------- init ---
 
 async function init() {
   buildPanels();
   setTool(tool);
+
+  renderStampTemplates();
+  void loadStampTemplates().catch((e) => toast(`Stempelvorlagen konnten nicht geladen werden: ${e}`, true));
+  await listen("settings-changed", () => void loadStampTemplates());
 
   // Captures arriving while the editor is open.
   await listen<number>("capture-added", async (event) => {

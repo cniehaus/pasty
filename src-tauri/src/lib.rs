@@ -11,6 +11,7 @@ mod editor;
 mod export;
 mod notice;
 mod overlay;
+mod settings;
 mod store;
 mod window_list;
 
@@ -151,6 +152,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let editor_item = MenuItem::with_id(app, "editor", "Editor öffnen", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", "Einstellungen …", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "about", "Über Pasta …", true, None::<&str>)?;
     let logs = MenuItem::with_id(app, "logs", "Protokoll öffnen", true, None::<&str>)?;
     let restart = MenuItem::with_id(app, "restart", "Pasta neu starten", true, None::<&str>)?;
@@ -167,6 +169,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &delay_10,
             &editor_item,
             &separator,
+            &settings_item,
             &about,
             &logs,
             &restart,
@@ -190,6 +193,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "capture-3s" => overlay::start_after(app, 3),
             "capture-10s" => overlay::start_after(app, 10),
             "editor" => editor::show(app),
+            "settings" => settings::show(app),
             "about" => notice::about(app),
             "logs" => open_log_dir(app),
             "restart" => app.restart(),
@@ -198,6 +202,27 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
 
+    Ok(())
+}
+
+/// macOS menu bar (shown while a Pasta window is active): the standard
+/// menus plus "Einstellungen …" (⌘,) in the app menu.
+#[cfg(target_os = "macos")]
+fn build_app_menu(app: &AppHandle) -> tauri::Result<()> {
+    let menu = Menu::default(app)?;
+    if let Some(app_menu) = menu.items()?.first().and_then(|item| item.as_submenu().cloned()) {
+        let settings_item =
+            MenuItem::with_id(app, "app-settings", "Einstellungen …", true, Some("CmdOrCtrl+,"))?;
+        // After "About Pasta" and its separator.
+        app_menu.insert(&settings_item, 2)?;
+        app_menu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
+    }
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        if event.id() == "app-settings" {
+            settings::show(app);
+        }
+    });
     Ok(())
 }
 
@@ -222,6 +247,11 @@ pub fn run() {
             editor::save_annotations,
             editor::load_annotations,
             editor::start_capture,
+            settings::get_settings,
+            settings::set_settings,
+            settings::shared_templates,
+            settings::export_templates,
+            settings::show_settings,
             notice::open_project_page,
             notice::open_help,
             notice::show_about,
@@ -254,6 +284,8 @@ pub fn run() {
 
             log::info!("Pasta {} started", app.package_info().version);
             build_tray(app.handle())?;
+            #[cfg(target_os = "macos")]
+            build_app_menu(app.handle())?;
             register_shortcut(app.handle(), capture_shortcut(), "Bereich aufnehmen");
             register_shortcut(
                 app.handle(),
