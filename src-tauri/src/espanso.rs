@@ -89,9 +89,14 @@ pub fn parse(yaml: &str, folder: &str) -> Result<(Vec<Snippet>, Map<String, Valu
 }
 
 pub fn write(snippets: &[Snippet], rest: &Map<String, Value>) -> Result<String, String> {
-    let file = MatchFile { matches: snippets.iter().map(to_match).collect(), rest: rest.clone() };
+    let file = MatchFile {
+        matches: snippets.iter().map(to_match).collect(),
+        rest: rest.clone(),
+    };
     let yaml = serde_yaml::to_string(&file).map_err(|e| e.to_string())?;
-    Ok(format!("# Pasta-Textbausteine im espanso-Format (https://espanso.org/docs/)\n{yaml}"))
+    Ok(format!(
+        "# Pasta-Textbausteine im espanso-Format (https://espanso.org/docs/)\n{yaml}"
+    ))
 }
 
 fn from_match(m: Value, id: &str, folder: &str) -> Snippet {
@@ -115,9 +120,14 @@ fn from_match(m: Value, id: &str, folder: &str) -> Snippet {
         None => str_of(map.get("triggers").and_then(|t| t.get(0))),
     };
     let title = str_of(map.get("label"));
-    let all_vars: Vec<Value> = map.get("vars").and_then(Value::as_array).cloned().unwrap_or_default();
-    let (form_vars, vars): (Vec<Value>, Vec<Value>) =
-        all_vars.into_iter().partition(|v| v.get("type").and_then(Value::as_str) == Some("form"));
+    let all_vars: Vec<Value> = map
+        .get("vars")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let (form_vars, vars): (Vec<Value>, Vec<Value>) = all_vars
+        .into_iter()
+        .partition(|v| v.get("type").and_then(Value::as_str) == Some("form"));
 
     let mut form_fields = map.get("form_fields").cloned();
     let text = if let Some(form) = map.get("form").and_then(Value::as_str) {
@@ -167,7 +177,11 @@ fn to_match(s: &Snippet) -> Value {
     let replace = if fields.is_empty() {
         s.text.clone()
     } else {
-        let layout = fields.iter().map(|f| format!("{f}: [[{f}]]")).collect::<Vec<_>>().join("\n");
+        let layout = fields
+            .iter()
+            .map(|f| format!("{f}: [[{f}]]"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let mut params = json!({ "layout": layout });
         if let Some(options) = &s.form_fields {
             params["fields"] = options.clone();
@@ -187,10 +201,11 @@ fn to_match(s: &Snippet) -> Value {
     for (key, value) in &s.extra {
         let mut value = value.clone();
         // Several triggers: the edited one replaces the first.
-        if key == "triggers" && !s.trigger.trim().is_empty() {
-            if let Some(first) = value.get_mut(0) {
-                *first = json!(s.trigger.trim());
-            }
+        if key == "triggers"
+            && !s.trigger.trim().is_empty()
+            && let Some(first) = value.get_mut(0)
+        {
+            *first = json!(s.trigger.trim());
         }
         map.insert(key.clone(), value);
     }
@@ -239,7 +254,8 @@ fn unsupported_reason(map: &Map<String, Value>, vars: &[Value]) -> String {
     for var in vars {
         match var.get("type").and_then(Value::as_str).unwrap_or("") {
             "shell" | "script" => {
-                return "Führt ein Programm aus – das macht Pasta aus Sicherheitsgründen nicht.".into();
+                return "Führt ein Programm aus – das macht Pasta aus Sicherheitsgründen nicht."
+                    .into();
             }
             "date" | "echo" | "random" | "choice" | "clipboard" | "global" => {}
             other => return format!("Variablentyp „{other}“ kennt Pasta (noch) nicht."),

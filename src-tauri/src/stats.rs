@@ -49,7 +49,14 @@ fn load(app: &AppHandle) -> Stats {
 /// Counts one use. `day` comes from the frontend, which knows the local
 /// date; `key` identifies the snippet (folder and trigger or title).
 #[tauri::command]
-pub fn record_use(app: AppHandle, day: String, key: String, title: String, folder: String, chars: u64) -> Result<(), String> {
+pub fn record_use(
+    app: AppHandle,
+    day: String,
+    key: String,
+    title: String,
+    folder: String,
+    chars: u64,
+) -> Result<(), String> {
     if !crate::snippets::load_settings(&app).stats_enabled {
         return Ok(());
     }
@@ -69,7 +76,10 @@ pub fn record_use(app: AppHandle, day: String, key: String, title: String, folde
 pub fn get_stats(app: AppHandle, since: Option<String>) -> Vec<Entry> {
     let stats = load(&app);
     let mut totals: BTreeMap<String, Usage> = BTreeMap::new();
-    let days = stats.days.iter().filter(|(day, _)| since.as_ref().is_none_or(|s| *day >= s));
+    let days = stats
+        .days
+        .iter()
+        .filter(|(day, _)| since.as_ref().is_none_or(|s| *day >= s));
     for (_, entries) in days {
         for (key, usage) in entries {
             let total = totals.entry(key.clone()).or_default();
@@ -80,8 +90,16 @@ pub fn get_stats(app: AppHandle, since: Option<String>) -> Vec<Entry> {
             total.chars += usage.chars;
         }
     }
-    let mut list: Vec<Entry> = totals.into_iter().map(|(key, usage)| Entry { key, usage }).collect();
-    list.sort_by(|a, b| b.usage.count.cmp(&a.usage.count).then(b.usage.chars.cmp(&a.usage.chars)));
+    let mut list: Vec<Entry> = totals
+        .into_iter()
+        .map(|(key, usage)| Entry { key, usage })
+        .collect();
+    list.sort_by(|a, b| {
+        b.usage
+            .count
+            .cmp(&a.usage.count)
+            .then(b.usage.chars.cmp(&a.usage.chars))
+    });
     list
 }
 

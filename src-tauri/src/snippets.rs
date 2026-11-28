@@ -55,7 +55,10 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { shared_folder: String::new(), stats_enabled: true }
+        Self {
+            shared_folder: String::new(),
+            stats_enabled: true,
+        }
     }
 }
 
@@ -116,7 +119,10 @@ fn match_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 fn stem(path: &Path) -> String {
-    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Folder name → safe file name ("Mails/Eltern" → "Mails-Eltern.yml").
@@ -124,7 +130,13 @@ fn file_name(name: &str) -> String {
     let safe: String = name
         .trim()
         .chars()
-        .map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '-' } else { c })
+        .map(|c| {
+            if "/\\:*?\"<>|".contains(c) || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     let safe = safe.trim_start_matches(['.', '_']).trim();
     format!("{}.yml", if safe.is_empty() { "Ordner" } else { safe })
@@ -139,21 +151,37 @@ fn load_library(app: &AppHandle) -> Result<Library, String> {
     let mut folders = Vec::new();
     let mut snippets = Vec::new();
     for path in match_files(&dir).map_err(|e| e.to_string())? {
-        let id = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let id = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
         match espanso::parse(&text, &id) {
             Ok((list, extra)) => {
                 snippets.extend(list);
-                folders.push(Folder { id, name: stem(&path), extra });
+                folders.push(Folder {
+                    id,
+                    name: stem(&path),
+                    extra,
+                });
             }
             // Don't lose a file Pasta can't read: leave it alone, say so.
             Err(e) => log::error!("{}: {e}", path.display()),
         }
     }
     if folders.is_empty() {
-        folders.push(Folder { id: "Allgemein.yml".into(), name: "Allgemein".into(), extra: Map::new() });
+        folders.push(Folder {
+            id: "Allgemein.yml".into(),
+            name: "Allgemein".into(),
+            extra: Map::new(),
+        });
     }
-    Ok(Library { folders, snippets, settings: load_settings(app) })
+    Ok(Library {
+        folders,
+        snippets,
+        settings: load_settings(app),
+    })
 }
 
 #[tauri::command]
@@ -176,13 +204,22 @@ pub fn save_library(app: AppHandle, library: Library) -> Result<(), String> {
             name = file_name(&format!("{} {n}", folder.name));
             n += 1;
         }
-        let snippets: Vec<Snippet> = library.snippets.iter().filter(|s| s.folder == folder.id).cloned().collect();
+        let snippets: Vec<Snippet> = library
+            .snippets
+            .iter()
+            .filter(|s| s.folder == folder.id)
+            .cloned()
+            .collect();
         let yaml = espanso::write(&snippets, &folder.extra)?;
         fs::write(dir.join(&name), yaml).map_err(|e| e.to_string())?;
         written.push(name);
     }
     for path in match_files(&dir).map_err(|e| e.to_string())? {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         if !written.contains(&name) {
             let _ = fs::remove_file(path);
         }
@@ -198,7 +235,11 @@ pub async fn shared_snippets(app: AppHandle) -> SharedSnippets {
     let folder = load_settings(&app).shared_folder;
     let folder = folder.trim();
     if folder.is_empty() {
-        return SharedSnippets { snippets: vec![], status: String::new(), ok: true };
+        return SharedSnippets {
+            snippets: vec![],
+            status: String::new(),
+            ok: true,
+        };
     }
     let dir = PathBuf::from(folder);
     let cache = config_dir(&app).map(|d| d.join(SHARED_CACHE_FILE));
@@ -210,25 +251,39 @@ pub async fn shared_snippets(app: AppHandle) -> SharedSnippets {
             let mut errors = Vec::new();
             for path in &files {
                 let id = format!("shared:{}", stem(path));
-                match fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| espanso::parse(&t, &id)) {
+                match fs::read_to_string(path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| espanso::parse(&t, &id))
+                {
                     Ok((list, _)) => snippets.extend(list.into_iter().map(|mut s| {
                         s.id = format!("shared:{}", s.id);
                         s.folder = stem(path);
                         s
                     })),
-                    Err(e) => errors.push(format!("{}: {e}", path.file_name().unwrap_or_default().to_string_lossy())),
+                    Err(e) => errors.push(format!(
+                        "{}: {e}",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    )),
                 }
             }
-            if let Ok(cache) = &cache {
-                if let Ok(json) = serde_json::to_string(&snippets) {
-                    let _ = fs::write(cache, json);
-                }
+            if let Ok(cache) = &cache
+                && let Ok(json) = serde_json::to_string(&snippets)
+            {
+                let _ = fs::write(cache, json);
             }
-            let mut status = format!("{} Baustein(e) aus {} Datei(en) geladen.", snippets.len(), files.len());
+            let mut status = format!(
+                "{} Baustein(e) aus {} Datei(en) geladen.",
+                snippets.len(),
+                files.len()
+            );
             for e in &errors {
                 status.push_str(&format!("\n{e}"));
             }
-            return SharedSnippets { snippets, status, ok: errors.is_empty() };
+            return SharedSnippets {
+                snippets,
+                status,
+                ok: errors.is_empty(),
+            };
         }
         Err(e) => {
             log::warn!("shared folder unreachable: {e}");
@@ -243,7 +298,11 @@ pub async fn shared_snippets(app: AppHandle) -> SharedSnippets {
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     if cached.is_empty() {
-        SharedSnippets { snippets: vec![], status: problem, ok: false }
+        SharedSnippets {
+            snippets: vec![],
+            status: problem,
+            ok: false,
+        }
     } else {
         SharedSnippets {
             status: format!("{problem} Es gelten die zuletzt gelesenen Bausteine."),
@@ -263,7 +322,8 @@ pub fn copy_to_shared(app: AppHandle) -> Result<usize, String> {
     }
     let files = match_files(&match_dir(&app)?).map_err(|e| e.to_string())?;
     for path in &files {
-        fs::copy(path, target.join(path.file_name().unwrap_or_default())).map_err(|e| e.to_string())?;
+        fs::copy(path, target.join(path.file_name().unwrap_or_default()))
+            .map_err(|e| e.to_string())?;
     }
     Ok(files.len())
 }
@@ -332,7 +392,10 @@ fn convert_old_text(text: &str) -> (String, Vec<Value>) {
                         vars.push(def);
                     }
                 } else {
-                    let field: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+                    let field: String = name
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+                        .collect();
                     out.push_str(&format!("[[{field}]]"));
                 }
                 rest = &after[end + 1..];
@@ -377,15 +440,26 @@ fn migrate_old_settings(app: &AppHandle, dir: &Path) {
         folder: String,
     }
 
-    let Ok(path) = config_dir(app).map(|d| d.join(SETTINGS_FILE)) else { return };
-    let Some(old) = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Old>(&t).ok()) else {
+    let Ok(path) = config_dir(app).map(|d| d.join(SETTINGS_FILE)) else {
+        return;
+    };
+    let Some(old) = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Old>(&t).ok())
+    else {
         return;
     };
     let mut folders = old.folders;
     let mut snippets = old.snippets;
     if !old.templates.is_empty() {
-        folders.push(OldFolder { id: "stempel".into(), name: "Stempel".into() });
-        snippets.extend(old.templates.into_iter().map(|t| OldSnippet { folder: "stempel".into(), ..t }));
+        folders.push(OldFolder {
+            id: "stempel".into(),
+            name: "Stempel".into(),
+        });
+        snippets.extend(old.templates.into_iter().map(|t| OldSnippet {
+            folder: "stempel".into(),
+            ..t
+        }));
     }
     for folder in &folders {
         let converted: Vec<Snippet> = snippets
@@ -396,7 +470,11 @@ fn migrate_old_settings(app: &AppHandle, dir: &Path) {
                 Snippet {
                     id: String::new(),
                     title: s.title.clone(),
-                    trigger: if s.abbreviation.trim().is_empty() { String::new() } else { format!("@@{}", s.abbreviation.trim()) },
+                    trigger: if s.abbreviation.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!("@@{}", s.abbreviation.trim())
+                    },
                     text,
                     vars,
                     form_fields: None,
@@ -414,7 +492,13 @@ fn migrate_old_settings(app: &AppHandle, dir: &Path) {
         }
     }
     // Keep only the settings that remain in settings.json.
-    let _ = save_settings(app, &Settings { shared_folder: old.shared_folder, ..Settings::default() });
+    let _ = save_settings(
+        app,
+        &Settings {
+            shared_folder: old.shared_folder,
+            ..Settings::default()
+        },
+    );
     log::info!("migrated {} snippet(s) to match files", snippets.len());
 }
 
@@ -433,7 +517,11 @@ pub fn show(app: &AppHandle, settings: bool) {
         }
         return;
     }
-    let page = if settings { "snippets.html#einstellungen" } else { "snippets.html" };
+    let page = if settings {
+        "snippets.html#einstellungen"
+    } else {
+        "snippets.html"
+    };
     let built = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App(page.into()))
         .title("Textbausteine")
         .inner_size(1080.0, 700.0)

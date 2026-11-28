@@ -105,7 +105,9 @@ mod platform {
     }
 
     pub fn activate(target: Target) {
-        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(target.0 as i32) {
+        if let Some(app) =
+            NSRunningApplication::runningApplicationWithProcessIdentifier(target.0 as i32)
+        {
             app.activateWithOptions(NSApplicationActivationOptions::empty());
         }
     }
@@ -144,7 +146,10 @@ mod platform {
     use std::mem::size_of;
 
     use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL, VK_V},
+        Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
+            VK_V,
+        },
         WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow},
     };
 
@@ -168,11 +173,28 @@ mod platform {
         let key = |vk, up: bool| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
-                ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 },
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
             },
         };
-        let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
-        unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+        let inputs = [
+            key(VK_CONTROL, false),
+            key(VK_V, false),
+            key(VK_V, true),
+            key(VK_CONTROL, true),
+        ];
+        unsafe {
+            SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                size_of::<INPUT>() as i32,
+            )
+        };
     }
 }
 
@@ -189,5 +211,5 @@ mod platform {
     pub fn send_paste() {}
 }
 
-pub use platform::{activate, can_send_keys, frontmost};
 use platform::send_paste;
+pub use platform::{activate, can_send_keys, frontmost};

@@ -231,9 +231,18 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg(target_os = "macos")]
 fn build_app_menu(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::default(app)?;
-    if let Some(app_menu) = menu.items()?.first().and_then(|item| item.as_submenu().cloned()) {
-        let settings_item =
-            MenuItem::with_id(app, "app-settings", "Einstellungen …", true, Some("CmdOrCtrl+,"))?;
+    if let Some(app_menu) = menu
+        .items()?
+        .first()
+        .and_then(|item| item.as_submenu().cloned())
+    {
+        let settings_item = MenuItem::with_id(
+            app,
+            "app-settings",
+            "Einstellungen …",
+            true,
+            Some("CmdOrCtrl+,"),
+        )?;
         // After "About Pasta" and its separator.
         app_menu.insert(&settings_item, 2)?;
         app_menu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
