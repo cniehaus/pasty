@@ -1,0 +1,258 @@
+:root {
+  --bg: #ffffff;
+  --field: #f4f5f7;
+  --text: #1f2329;
+  --muted: #6b7280;
+  --line: #e2e5ea;
+  --accent: #2563eb;
+  --accent-soft: #e8eefc;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #232428;
+    --field: #2d2e33;
+    --text: #ececf0;
+    --muted: #9ca0a8;
+    --line: #393a40;
+    --accent: #6b9cff;
+    --accent-soft: #2a3550;
+  }
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: none;
+  background: none;
+}
+
+svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  flex: none;
+}
+
+kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border: 1px solid var(--line);
+  box-sizing: border-box;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  outline: none;
+  color: var(--text);
+  font-size: 18px;
+}
+
+.body {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+.list {
+  overflow-y: auto;
+  padding: 6px;
+  border-right: 1px solid var(--line);
+}
+
+.item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  text-align: left;
+}
+
+.item[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.item .title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item .trigger {
+  color: var(--muted);
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  font-size: 11px;
+}
+
+.item .folder {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty {
+  padding: 20px 10px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 14px 16px;
+}
+
+.preview-title {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.preview-text {
+  flex: 1;
+  overflow-y: auto;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.preview-text mark {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: #fff3b0;
+  color: #5a4a00;
+}
+
+footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+footer kbd {
+  margin-right: 3px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.link {
+  padding: 0;
+  color: var(--accent);
+}
+
+/* Dialog for input fields (same look as in the editor) */
+.fields-dialog {
+  min-width: 340px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.fields-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.fields-dialog form {
+  display: grid;
+  gap: 10px;
+}
+
+.fields-dialog h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.fields-dialog label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.fields-dialog input,
+.fields-dialog select {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+
+.fields-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.fields-actions button {
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.fields-actions .primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #ffffff;
+}

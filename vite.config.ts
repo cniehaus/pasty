@@ -13,6 +13,7 @@ export default defineConfig(() => ({
         editor: "editor.html",
         about: "about.html",
         snippets: "snippets.html",
+        picker: "picker.html",
       },
     },
   },

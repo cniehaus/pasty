@@ -435,7 +435,7 @@ function updateDerived(s: Snippet) {
   hint.classList.toggle("error", !!problem);
   hint.textContent =
     problem ||
-    "Das Ersetzen beim Tippen kommt in einer späteren Version. Schon jetzt lässt sich jeder Baustein im Editor stempeln.";
+    "Einfügen in jedes Programm: ⌘⇧Leertaste (Windows: Strg+Umschalt+Leertaste). Das Ersetzen beim Tippen kommt in einer späteren Version.";
 
   const textIssue = isShared(s) ? "" : textProblem(s);
   $("text-problem").hidden = !textIssue;

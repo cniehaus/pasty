@@ -12,6 +12,8 @@ mod espanso;
 mod export;
 mod notice;
 mod overlay;
+mod paste;
+mod picker;
 mod snippets;
 mod stats;
 mod store;
@@ -45,6 +47,11 @@ fn capture_shortcut() -> Shortcut {
 /// Shortcut for "capture full screen": Cmd+Shift+1 / Ctrl+Shift+1.
 fn full_screen_shortcut() -> Shortcut {
     Shortcut::new(Some(PRIMARY | Modifiers::SHIFT), Code::Digit1)
+}
+
+/// Shortcut for the snippet picker: Cmd+Shift+Space / Ctrl+Shift+Space.
+fn picker_shortcut() -> Shortcut {
+    Shortcut::new(Some(PRIMARY | Modifiers::SHIFT), Code::Space)
 }
 
 /// Triggered by the global shortcut or the tray menu.
@@ -154,6 +161,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let editor_item = MenuItem::with_id(app, "editor", "Editor öffnen", true, None::<&str>)?;
+    let picker_item = MenuItem::with_id(
+        app,
+        "picker",
+        "Baustein einfügen …",
+        true,
+        Some("CmdOrCtrl+Shift+Space"),
+    )?;
     let snippets_item = MenuItem::with_id(app, "snippets", "Textbausteine …", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Einstellungen …", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "about", "Über Pasta …", true, None::<&str>)?;
@@ -172,6 +186,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &delay_10,
             &editor_item,
             &separator,
+            &picker_item,
             &snippets_item,
             &settings_item,
             &about,
@@ -197,6 +212,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "capture-3s" => overlay::start_after(app, 3),
             "capture-10s" => overlay::start_after(app, 10),
             "editor" => editor::show(app),
+            "picker" => picker::show(app),
             "snippets" => snippets::show(app, false),
             "settings" => snippets::show(app, true),
             "about" => notice::about(app),
@@ -236,6 +252,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(store::ImageStore::default())
         .manage(overlay::OverlayState::default())
+        .manage(picker::PickerState::default())
         .register_uri_scheme_protocol("pasta", |ctx, request| {
             serve_image(ctx.app_handle(), request.uri().path())
         })
@@ -252,6 +269,8 @@ pub fn run() {
             editor::save_annotations,
             editor::load_annotations,
             editor::start_capture,
+            picker::hide_picker,
+            picker::insert_text,
             snippets::get_library,
             snippets::save_library,
             snippets::shared_snippets,
@@ -283,6 +302,8 @@ pub fn run() {
                         start_capture(app);
                     } else if *shortcut == full_screen_shortcut() {
                         overlay::capture_full_screen(app);
+                    } else if *shortcut == picker_shortcut() {
+                        picker::show(app);
                     }
                 })
                 .build(),
@@ -302,6 +323,7 @@ pub fn run() {
                 full_screen_shortcut(),
                 "Ganzen Bildschirm aufnehmen",
             );
+            register_shortcut(app.handle(), picker_shortcut(), "Baustein einfügen");
             if !notice::screen_capture_allowed() {
                 notice::request_screen_capture(app.handle());
             }
