@@ -31,7 +31,7 @@ import {
   strokeWidth,
   textFontSize,
 } from "./model";
-import { fillTemplate } from "../stamp";
+import { render as renderSnippet } from "../snippet-model";
 
 export const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 export const TEXT_LINE_HEIGHT = 1.2;
@@ -800,7 +800,7 @@ export class AnnotationCanvas {
     const halo = (width: number): Konva.ShapeConfig =>
       light ? {} : { shadowColor: "#ffffff", shadowBlur: width, shadowOpacity: 1, perfectDrawEnabled: false };
     const text = new Konva.Text({
-      text: fillTemplate(s.stampTemplate, s.time),
+      text: renderSnippet(s.stampText, s.stampVars, s.time),
       align: "center",
       lineHeight: TEXT_LINE_HEIGHT,
       fontSize: size,

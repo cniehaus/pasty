@@ -1,6 +1,6 @@
 // Annotation data model. All coordinates and sizes are in image pixels.
 
-import { BUILTIN_TEMPLATES } from "../stamp";
+import { type Var, BUILTIN_STAMPS, PRESET_VARS } from "../snippet-model";
 
 export type Size = "s" | "m" | "l" | "xl";
 export type HeadStyle = "filled" | "open" | "dot";
@@ -30,8 +30,10 @@ export interface Style {
   redactMode: RedactMode;
   markerKind: MarkerKind;
   highlightColor: string;
-  /** Stamp template text with placeholders, e.g. "{datum}, {uhrzeit}". */
-  stampTemplate: string;
+  /** Stamp text in espanso syntax, e.g. "{{datum}}, {{uhrzeit}}". */
+  stampText: string;
+  /** Variables used by `stampText` (espanso `vars`). */
+  stampVars: Var[];
   stampBackground: StampBackground;
 }
 
@@ -128,14 +130,15 @@ export interface Highlight extends Base {
 export type StampBackground = "light" | "none";
 
 /**
- * Stamp from a template; (x, y) is the top-left corner. Placeholders are
- * filled in with `time`, the moment it was placed, so switching the
- * template keeps the moment. The template text is stored, so the stamp
- * stays the same when the template is changed or deleted later.
+ * Stamp from a snippet; (x, y) is the top-left corner. Input fields are
+ * filled in when it is placed; date variables are evaluated with `time`,
+ * the moment it was placed, so switching the format keeps the moment. The
+ * text is stored, so the stamp stays the same when the snippet changes.
  */
 export interface Stamp extends Base {
   kind: "stamp";
-  stampTemplate: string;
+  stampText: string;
+  stampVars: Var[];
   stampBackground: StampBackground;
   /** Milliseconds since 1970. */
   time: number;
@@ -169,7 +172,7 @@ export const STYLE_KEYS: Record<Kind, readonly (keyof Style)[]> = {
   spotlight: ["size", "shape"],
   crop: [],
   highlight: ["highlightColor"],
-  stamp: ["color", "size", "stampTemplate", "stampBackground"],
+  stamp: ["color", "size", "stampText", "stampVars", "stampBackground"],
 };
 
 export const HIGHLIGHT_COLORS = [
@@ -246,7 +249,8 @@ export const DEFAULT_STYLE: Style = {
   redactMode: "pixelate",
   markerKind: "number",
   highlightColor: "#ffeb3b",
-  stampTemplate: BUILTIN_TEMPLATES[0].text,
+  stampText: BUILTIN_STAMPS[0].text,
+  stampVars: BUILTIN_STAMPS[0].vars,
   stampBackground: "light",
 };
 
@@ -346,10 +350,25 @@ export function migrate(saved: unknown[]): Annotation[] {
       const time = m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]).getTime() : Date.now();
       return {
         ...rest,
-        stampTemplate: BUILTIN_TEMPLATES[0].text,
+        stampText: BUILTIN_STAMPS[0].text,
+        stampVars: BUILTIN_STAMPS[0].vars,
         stampBackground: "light",
         time,
       } as unknown as Annotation;
+    }
+    if (a.kind === "stamp" && "stampTemplate" in a) {
+      // 0.1.10: "{datum}" placeholders → espanso variables.
+      const { stampTemplate, ...rest } = a as { stampTemplate: string };
+      const names: Record<string, string> = { "datum-lang": "datum_lang" };
+      const vars: Var[] = [];
+      const stampText = stampTemplate.replace(/\{([^{}\n]+)\}/g, (match, raw: string) => {
+        const name = names[raw.trim().toLowerCase()] ?? raw.trim().toLowerCase();
+        const preset = PRESET_VARS.find((p) => p.var.name === name)?.var;
+        if (!preset) return match;
+        if (!vars.includes(preset)) vars.push(preset);
+        return `{{${name}}}`;
+      });
+      return { ...rest, stampText, stampVars: vars } as unknown as Annotation;
     }
     if (a.kind === "arrow" && "heads" in a) {
       const { heads, headStyle, ...rest } = a as { heads: string; headStyle: HeadStyle };

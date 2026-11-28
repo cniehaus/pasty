@@ -1,0 +1,255 @@
+// Text snippets in the espanso format, shared by the editor (stamp tool)
+// and the snippets window. Files are read and written in Rust
+// (espanso.rs, snippets.rs); this module evaluates snippets.
+//
+// A snippet text uses espanso's syntax:
+//   {{name}}   variable, defined in `vars` (date, random, echo, choice …)
+//   [[Feld]]   input field, asked for when the snippet is used
+
+import { invoke } from "@tauri-apps/api/core";
+
+/** espanso variable: `{ name, type, params }`. */
+export interface Var {
+  name: string;
+  type: string;
+  params?: Record<string, unknown>;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  extra: Record<string, unknown>;
+}
+
+export interface Snippet {
+  id: string;
+  title: string;
+  /** Full trigger, e.g. "@@gruss"; empty = none. */
+  trigger: string;
+  text: string;
+  vars: Var[];
+  formFields: unknown;
+  extra: Record<string, unknown>;
+  /** Folder id for own snippets, folder (file) name for shared ones. */
+  folder: string;
+  /** Why Pasta can't use it; empty = fine. */
+  unsupported: string;
+}
+
+export interface Settings {
+  sharedFolder: string;
+  statsEnabled: boolean;
+}
+
+export interface Library {
+  folders: Folder[];
+  snippets: Snippet[];
+  settings: Settings;
+}
+
+export interface SharedSnippets {
+  snippets: Snippet[];
+  status: string;
+  ok: boolean;
+}
+
+export const TRIGGER_PREFIX = "@@";
+const DEFAULT_LOCALE = "de-DE";
+
+const dateVar = (name: string, format: string, extra: Record<string, unknown> = {}): Var => ({
+  name,
+  type: "date",
+  params: { format, locale: DEFAULT_LOCALE, ...extra },
+});
+
+/** Variables offered in the snippets window. Add new ones here. */
+export const PRESET_VARS: readonly { title: string; example: string; var: Var }[] = [
+  { title: "Datum", example: "28.11.2026", var: dateVar("datum", "%d.%m.%Y") },
+  { title: "Uhrzeit", example: "14:05", var: dateVar("uhrzeit", "%H:%M") },
+  { title: "Langes Datum", example: "Samstag, 28. November 2026", var: dateVar("datum_lang", "%A, %-d. %B %Y") },
+  { title: "Wochentag", example: "Samstag", var: dateVar("wochentag", "%A") },
+  { title: "Jahr", example: "2026", var: dateVar("jahr", "%Y") },
+  { title: "Datum morgen", example: "29.11.2026", var: dateVar("morgen", "%d.%m.%Y", { offset: 86400 }) },
+];
+
+const preset = (name: string) => PRESET_VARS.find((p) => p.var.name === name)?.var;
+
+/** Date/time stamps that are always available; the first is the default. */
+export const BUILTIN_STAMPS: readonly { title: string; text: string; vars: Var[] }[] = [
+  { title: "Datum und Uhrzeit", text: "{{datum}}, {{uhrzeit}}", vars: [preset("datum")!, preset("uhrzeit")!] },
+  { title: "Uhrzeit", text: "{{uhrzeit}}", vars: [preset("uhrzeit")!] },
+  { title: "Datum", text: "{{datum}}", vars: [preset("datum")!] },
+  { title: "Langes Datum", text: "{{datum_lang}}", vars: [preset("datum_lang")!] },
+];
+
+const VAR_PATTERN = /\{\{\s*([^{}\s]+)\s*\}\}/g;
+const FIELD_PATTERN = /\[\[([^[\]\n]+)\]\]/g;
+/** espanso allows letters, digits and underscores in names. */
+export const VALID_NAME = /^[\p{L}\p{N}_]+$/u;
+
+/** Input fields ([[Name]]), each once, in order. */
+export function inputFields(text: string): string[] {
+  const names: string[] = [];
+  for (const [, raw] of text.matchAll(FIELD_PATTERN)) {
+    const name = raw.trim();
+    if (!names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/** Names of the variables used in the text ({{name}}). */
+export function usedVars(text: string): string[] {
+  return [...new Set([...text.matchAll(VAR_PATTERN)].map((m) => m[1]))];
+}
+
+/** Choice variables: asked for like input fields. */
+export function choiceVars(text: string, vars: readonly Var[]): Var[] {
+  const used = usedVars(text);
+  return vars.filter((v) => v.type === "choice" && used.includes(v.name));
+}
+
+/** Values offered by a choice variable (strings or `{ label, id }`). */
+export function choiceValues(v: Var): { label: string; value: string }[] {
+  const values = (v.params?.values ?? []) as unknown[];
+  return values.map((x) =>
+    typeof x === "object" && x !== null
+      ? { label: String((x as { label?: unknown }).label ?? ""), value: String((x as { id?: unknown }).id ?? "") }
+      : { label: String(x), value: String(x) },
+  );
+}
+
+/**
+ * Keeps `vars` in step with the text: adds definitions for preset variables
+ * that are used, drops unused ones that are exactly a preset.
+ */
+export function syncPresetVars(text: string, vars: readonly Var[]): Var[] {
+  const used = usedVars(text);
+  const isPreset = (v: Var) => JSON.stringify(v) === JSON.stringify(preset(v.name));
+  const kept = vars.filter((v) => used.includes(v.name) || !isPreset(v));
+  for (const name of used) {
+    const p = preset(name);
+    if (p && !kept.some((v) => v.name === name)) kept.push(p);
+  }
+  return kept;
+}
+
+/**
+ * Fills in variables and input fields. Dates use `time`; `values` holds
+ * input fields and choices. Unknown variables (e.g. global ones) stay.
+ */
+export function render(text: string, vars: readonly Var[], time = Date.now(), values: Record<string, string> = {}): string {
+  return text
+    .replace(FIELD_PATTERN, (match, raw: string) => values[raw.trim()] ?? match)
+    .replace(VAR_PATTERN, (match, name: string) => {
+      const v = vars.find((x) => x.name === name);
+      return v ? (evaluate(v, time, values) ?? match) : match;
+    });
+}
+
+/**
+ * Fills in everything except date variables, which stay so a stamp can
+ * show its moment in any format. Returns the text and the remaining vars.
+ */
+export function resolveForStamp(text: string, vars: readonly Var[], values: Record<string, string>): { text: string; vars: Var[] } {
+  const dates = vars.filter((v) => v.type === "date");
+  const resolved = text
+    .replace(FIELD_PATTERN, (match, raw: string) => values[raw.trim()] ?? match)
+    .replace(VAR_PATTERN, (match, name: string) => {
+      const v = vars.find((x) => x.name === name);
+      if (!v || v.type === "date") return match;
+      return evaluate(v, Date.now(), values) ?? match;
+    });
+  const used = usedVars(resolved);
+  return { text: resolved, vars: dates.filter((v) => used.includes(v.name)) };
+}
+
+function evaluate(v: Var, time: number, values: Record<string, string>): string | null {
+  const p = v.params ?? {};
+  switch (v.type) {
+    case "date": {
+      const offset = Number(p.offset ?? 0) * 1000;
+      return strftime(String(p.format ?? "%x"), new Date(time + offset), String(p.locale ?? DEFAULT_LOCALE));
+    }
+    case "echo":
+      return String(p.echo ?? "");
+    case "random": {
+      const choices = (p.choices ?? []) as unknown[];
+      return choices.length ? String(choices[Math.floor(Math.random() * choices.length)]) : "";
+    }
+    case "choice":
+      return values[v.name] ?? null;
+    default:
+      // clipboard, global, shell, script …: not evaluated here.
+      return null;
+  }
+}
+
+/** espanso/chrono date format (strftime), the commonly used part. */
+export function strftime(format: string, d: Date, locale: string): string {
+  const pad = (n: number, width = 2, fill = "0") => String(n).padStart(width, fill);
+  const name = (options: Intl.DateTimeFormatOptions) => d.toLocaleString(locale, options);
+  const hour12 = d.getHours() % 12 || 12;
+  const dayOfYear = Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 0)) / 86400000);
+  const codes: Record<string, () => string> = {
+    Y: () => String(d.getFullYear()),
+    y: () => pad(d.getFullYear() % 100),
+    m: () => pad(d.getMonth() + 1),
+    d: () => pad(d.getDate()),
+    e: () => pad(d.getDate(), 2, " "),
+    H: () => pad(d.getHours()),
+    I: () => pad(hour12),
+    M: () => pad(d.getMinutes()),
+    S: () => pad(d.getSeconds()),
+    p: () => (d.getHours() < 12 ? "AM" : "PM"),
+    A: () => name({ weekday: "long" }),
+    a: () => name({ weekday: "short" }),
+    B: () => name({ month: "long" }),
+    b: () => name({ month: "short" }),
+    h: () => name({ month: "short" }),
+    j: () => pad(dayOfYear, 3),
+    F: () => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    D: () => `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${pad(d.getFullYear() % 100)}`,
+    T: () => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
+    R: () => `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+    x: () => d.toLocaleDateString(locale),
+    X: () => d.toLocaleTimeString(locale),
+    v: () => `${pad(d.getDate(), 2, " ")}-${d.toLocaleString("en-US", { month: "short" })}-${d.getFullYear()}`,
+    "%": () => "%",
+  };
+  // %-d etc.: no padding.
+  return format.replace(/%(-?)([a-zA-Z%])/g, (match, noPad: string, code: string) => {
+    const value = codes[code]?.();
+    if (value === undefined) return match;
+    return noPad ? value.replace(/^[0 ]+(?=.)/, "") : value;
+  });
+}
+
+/** Title for lists: label, else trigger, else the first line of the text. */
+export function snippetLabel(s: { title: string; text: string; trigger?: string }): string {
+  return s.title.trim() || s.trigger?.trim() || s.text.split("\n")[0] || "Ohne Titel";
+}
+
+/** Key for the statistics: folder and trigger (or title). */
+export function statsKey(folder: string, s: { title: string; text: string; trigger?: string }): string {
+  return `${folder}/${s.trigger?.trim() || snippetLabel(s)}`;
+}
+
+/** Local date as "2026-11-28" (days in the statistics). */
+export function localDay(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** Counts one use for the statistics (ignored when switched off). */
+export function recordUse(key: string, title: string, folder: string, chars: number) {
+  void invoke("record_use", { day: localDay(), key, title, folder, chars: Math.max(0, Math.round(chars)) }).catch(() => {});
+}
+
+export function newId(): string {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export const loadLibrary = () => invoke<Library>("get_library");
+export const saveLibrary = (library: Library) => invoke("save_library", { library });
+export const loadSharedSnippets = () => invoke<SharedSnippets>("shared_snippets");
+export const showSnippets = (settings = false) => invoke("show_snippets", { settings });

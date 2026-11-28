@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Textbausteine</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/snippets.css" />
+    <script type="module" src="/src/snippets.ts"></script>
+  </head>
+  <body>
+    <!-- Left: folders -->
+    <nav class="sidebar" aria-label="Ordner">
+      <div class="sidebar-head">
+        <span>Ordner</span>
+        <button id="add-folder" class="icon-button" title="Neuer Ordner" aria-label="Neuer Ordner">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+        </button>
+      </div>
+      <div id="folders" class="folder-list"></div>
+      <div id="shared-folders" class="folder-list"></div>
+      <div class="sidebar-foot">
+        <button id="open-stats" class="folder">
+          <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
+          <span class="name">Statistik</span>
+        </button>
+        <button id="open-settings" class="folder">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" />
+          </svg>
+          <span class="name">Einstellungen</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Middle: snippet list -->
+    <section class="list-pane" id="list-pane">
+      <div class="search">
+        <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6" /><path d="M15 15l5 5" /></svg>
+        <input id="search" type="search" placeholder="Bausteine durchsuchen …" spellcheck="false" aria-label="Bausteine durchsuchen" />
+      </div>
+      <div class="list-head">
+        <span id="list-title">Alle Bausteine</span>
+        <button id="add-snippet" class="icon-button" title="Neuer Baustein" aria-label="Neuer Baustein">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+        </button>
+      </div>
+      <div id="snippet-list" class="snippet-list" role="listbox" aria-label="Bausteine"></div>
+      <div class="list-foot">
+        <span id="list-count"></span>
+        <span class="folder-actions" id="folder-actions">
+          <button id="rename-folder" class="link">Umbenennen</button>
+          <button id="delete-folder" class="link danger">Löschen</button>
+        </span>
+      </div>
+    </section>
+
+    <!-- Right: edit the selected snippet -->
+    <section class="edit-pane" id="edit-pane">
+      <div class="edit-main">
+        <div class="edit-head">
+          <span class="caps" id="edit-heading">Baustein bearbeiten</span>
+          <span class="saved" id="saved"></span>
+        </div>
+        <div id="empty" class="empty">Links einen Baustein auswählen oder mit + einen neuen anlegen.</div>
+        <div id="editor" class="editor" hidden>
+          <p class="readonly-note" id="readonly-note" hidden>
+            Gemeinsamer Baustein aus dem Netzlaufwerk – nur lesbar.
+            <button id="copy-shared" class="link">Als eigenen Baustein kopieren</button>
+          </p>
+          <p class="readonly-note warning" id="unsupported-note" hidden></p>
+          <div class="fields">
+            <label class="field">
+              <span class="caps">Titel <em>Pflicht</em></span>
+              <input id="title" type="text" placeholder="z. B. Nachfrage" />
+            </label>
+            <label class="field">
+              <span class="caps">Kürzel <em>optional</em></span>
+              <span class="abbreviation">
+                <span class="prefix" id="trigger-prefix">@@</span>
+                <input id="trigger" type="text" spellcheck="false" placeholder="nachfrage" />
+              </span>
+            </label>
+            <label class="field">
+              <span class="caps">Ordner</span>
+              <select id="folder"></select>
+            </label>
+          </div>
+          <p class="hint" id="trigger-hint"></p>
+          <div class="text-head">
+            <span class="caps">Text</span>
+            <span class="hint" id="char-count"></span>
+          </div>
+          <textarea id="text" spellcheck="true" placeholder="Text des Bausteins. Variablen und Eingabefelder rechts anklicken."></textarea>
+          <p class="hint error" id="text-problem" hidden></p>
+          <div class="preview-box">
+            <span class="caps">Vorschau</span>
+            <div id="preview" class="preview"></div>
+          </div>
+          <div class="edit-foot">
+            <button id="delete-snippet" class="link danger">Baustein löschen</button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="placeholders" id="placeholders-pane">
+        <h3>Variablen</h3>
+        <p class="hint">Klicken fügt an der Cursorposition ein. <code>{{…}}</code> wird automatisch ersetzt, <code>[[…]]</code> beim Einfügen abgefragt.</p>
+        <div id="placeholders"></div>
+      </aside>
+    </section>
+
+    <!-- Statistics (instead of list and editor) -->
+    <section class="wide-pane" id="stats-pane" hidden>
+      <div class="pane-head">
+        <h2>Statistik</h2>
+        <div class="segmented" id="stats-period" role="radiogroup" aria-label="Zeitraum">
+          <button data-days="1">Heute</button>
+          <button data-days="7">7 Tage</button>
+          <button data-days="30">30 Tage</button>
+          <button data-days="0">Gesamt</button>
+        </div>
+      </div>
+      <div class="totals">
+        <div class="total"><span class="value" id="total-uses">0</span><span class="hint">Verwendungen</span></div>
+        <div class="total"><span class="value" id="total-chars">0</span><span class="hint">Zeichen nicht getippt</span></div>
+        <div class="total"><span class="value" id="total-time">0 min</span><span class="hint">gespart (bei 200 Zeichen pro Minute)</span></div>
+      </div>
+      <table class="stats-table">
+        <thead>
+          <tr><th>Baustein</th><th>Ordner</th><th class="number">Verwendet</th><th class="number">Zeichen</th></tr>
+        </thead>
+        <tbody id="stats-rows"></tbody>
+      </table>
+      <p class="hint" id="stats-empty" hidden>Noch nichts gezählt. Gezählt wird jede Verwendung eines Bausteins, zurzeit beim Stempeln.</p>
+      <p class="hint" id="stats-off" hidden>Die Statistik ist in den Einstellungen ausgeschaltet.</p>
+      <div><button id="clear-stats" class="button danger">Statistik löschen</button></div>
+    </section>
+
+    <!-- Settings (instead of list and editor) -->
+    <section class="wide-pane" id="settings-pane" hidden>
+      <h2>Einstellungen</h2>
+
+      <section>
+        <h3>Gemeinsame Bausteine</h3>
+        <p class="hint">
+          Pasta liest alle <code>.yml</code>-Dateien aus diesem Ordner, z. B. auf dem NAS der Verwaltung. Jede Datei erscheint links
+          unter „Gemeinsam“ als eigener Ordner; die Bausteine sind nur lesbar. Ist der Ordner nicht erreichbar, gelten die
+          zuletzt gelesenen Bausteine.
+        </p>
+        <div class="folder-picker">
+          <input id="shared-folder" type="text" spellcheck="false" placeholder="Kein Ordner gewählt" aria-label="Gemeinsamer Ordner" />
+          <button id="pick-folder" class="button">Auswählen …</button>
+          <button id="reload-shared" class="button">Neu laden</button>
+        </div>
+        <p class="hint status" id="shared-status"></p>
+      </section>
+
+      <section>
+        <h3>Eigene Bausteine</h3>
+        <p class="hint">
+          Jeder Ordner ist eine Datei im Format von espanso (espanso.org). Die Dateien lassen sich mit espanso austauschen,
+          in den gemeinsamen Ordner legen oder von dort übernehmen.
+        </p>
+        <div class="actions">
+          <button id="open-match-folder" class="button">Ordner mit den Dateien zeigen</button>
+          <button id="import" class="button">espanso-Dateien übernehmen …</button>
+          <button id="copy-to-shared" class="button">In den gemeinsamen Ordner kopieren</button>
+        </div>
+        <p class="hint" id="files-status"></p>
+      </section>
+
+      <section>
+        <h3>Statistik</h3>
+        <label class="check">
+          <input id="stats-enabled" type="checkbox" />
+          Verwendung der Bausteine zählen (bleibt auf diesem Rechner)
+        </label>
+      </section>
+    </section>
+  </body>
+</html>

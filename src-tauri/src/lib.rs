@@ -8,10 +8,12 @@
 
 mod capture;
 mod editor;
+mod espanso;
 mod export;
 mod notice;
 mod overlay;
-mod settings;
+mod snippets;
+mod stats;
 mod store;
 mod window_list;
 
@@ -152,6 +154,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let editor_item = MenuItem::with_id(app, "editor", "Editor öffnen", true, None::<&str>)?;
+    let snippets_item = MenuItem::with_id(app, "snippets", "Textbausteine …", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Einstellungen …", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "about", "Über Pasta …", true, None::<&str>)?;
     let logs = MenuItem::with_id(app, "logs", "Protokoll öffnen", true, None::<&str>)?;
@@ -169,6 +172,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &delay_10,
             &editor_item,
             &separator,
+            &snippets_item,
             &settings_item,
             &about,
             &logs,
@@ -193,7 +197,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "capture-3s" => overlay::start_after(app, 3),
             "capture-10s" => overlay::start_after(app, 10),
             "editor" => editor::show(app),
-            "settings" => settings::show(app),
+            "snippets" => snippets::show(app, false),
+            "settings" => snippets::show(app, true),
             "about" => notice::about(app),
             "logs" => open_log_dir(app),
             "restart" => app.restart(),
@@ -220,7 +225,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<()> {
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
         if event.id() == "app-settings" {
-            settings::show(app);
+            snippets::show(app, true);
         }
     });
     Ok(())
@@ -247,11 +252,16 @@ pub fn run() {
             editor::save_annotations,
             editor::load_annotations,
             editor::start_capture,
-            settings::get_settings,
-            settings::set_settings,
-            settings::shared_templates,
-            settings::export_templates,
-            settings::show_settings,
+            snippets::get_library,
+            snippets::save_library,
+            snippets::shared_snippets,
+            snippets::copy_to_shared,
+            snippets::import_files,
+            snippets::open_match_folder,
+            snippets::show_snippets,
+            stats::record_use,
+            stats::get_stats,
+            stats::clear_stats,
             notice::open_project_page,
             notice::open_help,
             notice::show_about,

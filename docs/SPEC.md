@@ -92,8 +92,8 @@ geplant).
 | Phase | Inhalt |
 | --- | --- |
 | **1 – MVP** | Bereichsaufnahme, Editor mit Nummernmarkern und Text, Kopieren/Speichern |
-| **2 – Editor ausbauen** | ✅ Pfeil/Linie (Anfang und Ende getrennt wählbar: keine Spitze, gefülltes Dreieck, offene Spitze, Punkt), ✅ Lupe als Werkzeug (Zoom-Kreis an Ort und Stelle, 1,5×/2×/3×, optional Rest unscharf), ✅ Nummernmarker mit Zeigerlinie, ✅ Rahmen zum Einkreisen (Rechteck/Ellipse), ✅ Unkenntlichmachen (Pixeln/Unschärfe/Schwärzen; auch Lupen zeigen nur die unkenntliche Fassung), ✅ Betonen (Bereich hell, Rest abgedunkelt), ✅ Buchstaben-Marker (A–Z), Sprechblasen, ✅ Zuschneiden (Frei/Original/1:1/4:3/16:9, zerstörungsfrei), ✅ **Timer-Aufnahme** (3 s und 10 s; nach Ablauf wird der Bildschirm eingefroren, dann Bereich markieren – damit lassen sich z. B. aufgeklappte Menüs aufnehmen), **Lupe** im Auswahl-Overlay (vergrößerter Ausschnitt mit Pixelraster für pixelgenaues Markieren), ✅ ganzer Bildschirm (⌘⇧1 bzw. ↩ im Overlay), ✅ Editor mit Werkzeugen links, Einstellungen rechts und Miniaturleiste der letzten 20 Aufnahmen, Collage aus mehreren Aufnahmen, ✅ Fensteraufnahme (Klick auf ein Fenster im Auswahlmodus), ✅ Text mit Hintergrund (Ohne/Kontur/Weiß/Farbig) und fett/kursiv, ✅ Stempel (Datum/Uhrzeit, eigene und gemeinsame Vorlagen mit Platzhaltern, Einstellungsfenster ⌘,) |
-| **3 – Textbausteine** | Systemweite Textexpansion mit Kürzeln im Format `@@kürzel`, Platzhalter (Datum, Uhrzeit …), Auswahlfenster per Tastenkürzel |
+| **2 – Editor ausbauen** | ✅ Pfeil/Linie (Anfang und Ende getrennt wählbar: keine Spitze, gefülltes Dreieck, offene Spitze, Punkt), ✅ Lupe als Werkzeug (Zoom-Kreis an Ort und Stelle, 1,5×/2×/3×, optional Rest unscharf), ✅ Nummernmarker mit Zeigerlinie, ✅ Rahmen zum Einkreisen (Rechteck/Ellipse), ✅ Unkenntlichmachen (Pixeln/Unschärfe/Schwärzen; auch Lupen zeigen nur die unkenntliche Fassung), ✅ Betonen (Bereich hell, Rest abgedunkelt), ✅ Buchstaben-Marker (A–Z), Sprechblasen, ✅ Zuschneiden (Frei/Original/1:1/4:3/16:9, zerstörungsfrei), ✅ **Timer-Aufnahme** (3 s und 10 s; nach Ablauf wird der Bildschirm eingefroren, dann Bereich markieren – damit lassen sich z. B. aufgeklappte Menüs aufnehmen), **Lupe** im Auswahl-Overlay (vergrößerter Ausschnitt mit Pixelraster für pixelgenaues Markieren), ✅ ganzer Bildschirm (⌘⇧1 bzw. ↩ im Overlay), ✅ Editor mit Werkzeugen links, Einstellungen rechts und Miniaturleiste der letzten 20 Aufnahmen, Collage aus mehreren Aufnahmen, ✅ Fensteraufnahme (Klick auf ein Fenster im Auswahlmodus), ✅ Text mit Hintergrund (Ohne/Kontur/Weiß/Farbig) und fett/kursiv, ✅ Stempel (Datum/Uhrzeit und beliebige Textbausteine) |
+| **3 – Textbausteine** | ✅ Fenster „Textbausteine“ mit Ordnern, Kürzeln, Platzhaltern und Eingabefeldern; ✅ gemeinsame Bausteine vom Netzlaufwerk; ✅ espanso-Dateiformat; ✅ Statistik; Systemweite Textexpansion mit Kürzeln im Format `@@kürzel`, Platzhalter (Datum, Uhrzeit …), Auswahlfenster per Tastenkürzel |
 | **4 – Clipboard-Verlauf** | Verlauf für Texte und Bilder, inkl. Screenshots aus Pasta |
 | **5 – Gemeinsame Nutzung** | Gemeinsame Bausteine aus einer Datei auf dem Netzlaufwerk (zusätzlich zu privaten), Platzhalter aus einem Benutzerprofil (`{Name}`, `{Funktion}`) |
 | **Später** | Windows-Installer für zentrale Verteilung (MSI), Code-Signing/Notarisierung, ggf. Bild-im-Bild (zweiten Screenshot einfügen) – vorerst zurückgestellt |
@@ -125,19 +125,35 @@ geplant).
 - Reife der Rust-Crates für Aufnahme, Hotkeys und Tastatur-Hooks wird vor
   Beginn der jeweiligen Phase geprüft.
 
-## Stempelvorlagen
+## Textbausteine
 
-Vorlagen sind Text mit Platzhaltern, die beim Stempeln ersetzt werden: `{datum}`, `{uhrzeit}`, `{datum-lang}`, `{wochentag}`, `{jahr}` (unbekannte bleiben stehen; neue Platzhalter in `src/stamp.ts`). Zeilenumbrüche sind erlaubt. Ein Stempel speichert den Vorlagentext und den Zeitpunkt des Setzens.
+Bausteine werden im **Format von espanso** gespeichert (https://espanso.org/docs/), damit die Dateien austauschbar sind. Jeder Ordner ist eine Datei `match/<Ordner>.yml` im Konfigurationsordner der App (bewusst nicht der Ordner von espanso: laufen beide Programme, würde jedes Kürzel doppelt ersetzt). Verwaltet werden sie im Fenster **Textbausteine** (Tray-Menü; ⌘, bzw. Strg+, öffnet es bei den Einstellungen).
 
-- **Eingebaut:** Datum und Uhrzeit, Uhrzeit, Datum, Langes Datum.
-- **Eigene:** im Einstellungsfenster (⌘, bzw. Strg+,), gespeichert in `settings.json` im Konfigurationsordner der App.
-- **Gemeinsame:** Pasta liest `Pasta-Vorlagen.json` aus einem wählbaren Ordner (z. B. NAS) beim Öffnen des Editors und nach Änderungen der Einstellungen. Die letzte erfolgreich gelesene Kopie wird zwischengespeichert und gilt, wenn der Ordner nicht erreichbar ist. Die Datei lässt sich im Einstellungsfenster aus den eigenen Vorlagen erzeugen.
+| Pasta | espanso |
+| --- | --- |
+| Titel | `label` |
+| Kürzel (Vorschlag `@@` davor) | `trigger` (bzw. erster Eintrag von `triggers`) |
+| Text mit `{{variable}}` | `replace` + `vars` |
+| Eingabefeld `[[Name]]` | Formular-Variable `form1`, im Text `{{form1.Name}}`; `form:`-Kurzform wird gelesen |
+| Ordner | Datei |
 
-```json
-{
-  "vorlagen": [
-    { "name": "Eingang", "text": "EINGEGANGEN\n{datum}" },
-    { "name": "Geprüft", "text": "Geprüft am {datum-lang}" }
-  ]
-}
+- **Variablen:** Pasta bietet Datumsvariablen an (`{{datum}}`, `{{uhrzeit}}`, `{{datum_lang}}`, `{{wochentag}}`, `{{jahr}}`, `{{morgen}}`; Definitionen in `src/snippet-model.ts`) und wertet außerdem `echo`, `random` und `choice` (wird abgefragt) aus. Datumsformate wie bei espanso (strftime, `offset`, `locale`).
+- **Nicht unterstützt** (angezeigt, aber nicht verwendbar): `shell` und `script` – Pasta führt aus Sicherheitsgründen keine Programme aus –, außerdem `regex`, `image_path`, `html`, `markdown`. Unbekannte Schlüssel eines Eintrags (z. B. `word`, `propagate_case`) bleiben beim Speichern erhalten, Kommentare in übernommenen Dateien nicht.
+- **Gemeinsame Bausteine:** Pasta liest alle `.yml`-Dateien eines wählbaren Ordners (z. B. NAS; Dateien mit `_` am Anfang nicht, wie bei espanso). Nur lesbar, als eigene kopierbar. Die letzte erfolgreich gelesene Fassung gilt, wenn der Ordner nicht erreichbar ist. Eigene Dateien lassen sich per Knopf in den gemeinsamen Ordner kopieren, espanso-Dateien als Ordner übernehmen.
+- **Stempel:** kann jeden unterstützten Baustein stempeln; Eingabefelder und Auswahlen werden beim Setzen abgefragt, Datumsvariablen mit dem Zeitpunkt des Setzens ausgewertet.
+- **Statistik** (abschaltbar, nur lokal in `stats.json`): Verwendungen und nicht getippte Zeichen pro Baustein und Tag; Ansicht nach Zeitraum (heute, 7/30 Tage, gesamt), Zeitersparnis bei 200 Zeichen pro Minute, löschbar. Gezählt wird zurzeit das Stempeln, später auch Einfügen und Ersetzen beim Tippen.
+- **Übernahme:** Stempelvorlagen aus 0.1.10 (`{datum}` …) werden beim ersten Start in `match/Stempel.yml` umgewandelt.
+
+```yaml
+matches:
+  - trigger: "@@nachfrage"
+    label: Nachfrage
+    replace: "Hallo {{form1.Name}},\n\nich melde mich wegen {{form1.Thema}}. Stand: {{datum}}"
+    vars:
+      - name: datum
+        type: date
+        params: { format: "%d.%m.%Y", locale: de-DE }
+      - name: form1
+        type: form
+        params: { layout: "Name: [[Name]]\nThema: [[Thema]]" }
 ```

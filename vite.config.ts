@@ -12,7 +12,7 @@ export default defineConfig(() => ({
         overlay: "overlay.html",
         editor: "editor.html",
         about: "about.html",
-        settings: "settings.html",
+        snippets: "snippets.html",
       },
     },
   },

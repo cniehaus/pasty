@@ -7,14 +7,22 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { storedImageUrl } from "../images";
 import { AnnotationCanvas, FONT_FAMILY, TEXT_LINE_HEIGHT, textPadding, type Point } from "./canvas";
 import { History } from "./history";
+import { askFields } from "../fields-dialog";
 import {
-  type Template,
-  BUILTIN_TEMPLATES,
-  fillTemplate,
-  loadSettings,
-  loadSharedTemplates,
-  templateLabel,
-} from "../stamp";
+  type Snippet,
+  type Var,
+  BUILTIN_STAMPS,
+  choiceVars,
+  inputFields,
+  loadLibrary,
+  loadSharedSnippets,
+  recordUse,
+  render as renderSnippet,
+  resolveForStamp,
+  showSnippets,
+  snippetLabel,
+  statsKey,
+} from "../snippet-model";
 import {
   type Annotation,
   type FrameShape,
@@ -101,8 +109,12 @@ const SIZE_LABELS: Partial<Record<Kind, string>> = {
   magnifier: "Ring",
 };
 
-/** Stamp templates from the settings, in the order shown. */
-let stampGroups: { title: string; templates: readonly Template[] }[] = [{ title: "", templates: BUILTIN_TEMPLATES }];
+/** A stamp on offer; `folder` and `key` are for the statistics. */
+type StampChoice = { title: string; text: string; vars: Var[]; trigger?: string; folder: string; key: string };
+const builtinChoices: StampChoice[] = BUILTIN_STAMPS.map((b) => ({ ...b, folder: "Stempel", key: `Stempel/${b.title}` }));
+/** What the stamp tool offers: built-in stamps, then snippets by folder. */
+let stampGroups: { title: string; choices: readonly StampChoice[] }[] = [{ title: "", choices: builtinChoices }];
+let stampChoices: StampChoice[] = [...builtinChoices];
 
 const docs: Doc[] = [];
 let doc: Doc | null = null;
@@ -520,20 +532,7 @@ function onBackgroundClick(p: Point) {
       true,
     );
   } else if (tool === "stamp") {
-    commit([
-      ...annotations(),
-      {
-        kind: "stamp",
-        id: newId(),
-        x: p.x,
-        y: p.y,
-        color,
-        size,
-        stampTemplate: style.stampTemplate,
-        stampBackground: style.stampBackground,
-        time: Date.now(),
-      },
-    ]);
+    void placeStamp(p);
   } else if (tool === "magnifier" && doc && canvas) {
     const id = newId();
     doc.selectedId = id;
@@ -768,10 +767,11 @@ function buildPanels() {
   on("[data-redact-mode]", (el) => setStyle({ redactMode: el.dataset.redactMode as RedactMode }));
   on("[data-zoom]", (el) => setStyle({ zoom: Number(el.dataset.zoom) }));
   $("#stamp-templates").addEventListener("click", (e) => {
-    const button = (e.target as HTMLElement).closest<HTMLElement>("[data-stamp-template]");
-    if (button) setStyle({ stampTemplate: button.dataset.stampTemplate });
+    const button = (e.target as HTMLElement).closest<HTMLElement>("[data-stamp-choice]");
+    const choice = button && stampChoices[Number(button.dataset.stampChoice)];
+    if (choice) void chooseStamp(choice);
   });
-  $("#edit-templates").addEventListener("click", () => void invoke("show_settings"));
+  $("#edit-templates").addEventListener("click", () => void showSnippets());
   on("[data-stamp-background]", (el) => setStyle({ stampBackground: el.dataset.stampBackground as StampBackground }));
   on("[data-text-background]", (el) => setStyle({ textBackground: el.dataset.textBackground as TextBackground }));
   $("#bold").addEventListener("click", () => setStyle({ bold: !style.bold }));
@@ -824,14 +824,19 @@ function setupHelpMenu() {
     guide: "open_help",
     logs: "open_logs",
     about: "show_about",
-    settings: "show_settings",
+  };
+  const actions: Record<string, () => void> = {
+    snippets: () => void showSnippets(),
+    settings: () => void showSnippets(true),
   };
 
   button.addEventListener("click", () => setOpen(menu.hasAttribute("hidden")));
   menu.querySelectorAll<HTMLButtonElement>("[data-help]").forEach((item) =>
     item.addEventListener("click", () => {
       setOpen(false);
-      void invoke(commands[item.dataset.help!]);
+      const action = actions[item.dataset.help!];
+      if (action) action();
+      else void invoke(commands[item.dataset.help!]);
     }),
   );
   document.addEventListener("click", (e) => {
@@ -901,12 +906,13 @@ function updatePanels() {
   check("[data-shape]", (el) => el.dataset.shape === style.shape);
   check("[data-redact-mode]", (el) => el.dataset.redactMode === style.redactMode);
   check("[data-marker-kind]", (el) => el.dataset.markerKind === style.markerKind);
-  check("[data-stamp-template]", (el) => el.dataset.stampTemplate === style.stampTemplate);
+  check("[data-stamp-choice]", (el) => stampChoices[Number(el.dataset.stampChoice)]?.text === style.stampText);
   // Previews show the selected stamp's moment, else now.
   const current = selected();
   const stampTime = current?.kind === "stamp" ? current.time : Date.now();
-  document.querySelectorAll<HTMLElement>("[data-stamp-template] .preview").forEach((el) => {
-    el.textContent = fillTemplate(el.parentElement!.dataset.stampTemplate!, stampTime);
+  document.querySelectorAll<HTMLElement>("[data-stamp-choice] .preview").forEach((el) => {
+    const choice = stampChoices[Number(el.parentElement!.dataset.stampChoice)];
+    if (choice) el.textContent = renderSnippet(choice.text, choice.vars, stampTime);
   });
   check("[data-stamp-background]", (el) => el.dataset.stampBackground === style.stampBackground);
   check("[data-text-background]", (el) => el.dataset.textBackground === style.textBackground);
@@ -993,7 +999,7 @@ window.addEventListener("keydown", (e) => {
     void copyToClipboard();
   } else if (mod && key === ",") {
     e.preventDefault();
-    void invoke("show_settings");
+    void showSnippets(true);
   } else if (mod && key === "s") {
     e.preventDefault();
     void (e.shiftKey ? saveAs() : saveTo(defaultFileName()));
@@ -1011,36 +1017,94 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// -------------------------------------------------------- stamp templates ---
+// --------------------------------------------------------------- stamps ---
 
-/** Loads own and shared templates and rebuilds the list in the panel. */
+/** Stamp the current style refers to (for the statistics). */
+function currentStampChoice(): StampChoice | undefined {
+  return stampChoices.find((c) => c.text === style.stampText);
+}
+
+/** Places a stamp; input fields and choices are asked for first. */
+async function placeStamp(p: Point) {
+  const values = await askFields(style.stampText, style.stampVars, "Stempeln");
+  if (values === null) return;
+  const { text, vars } = resolveForStamp(style.stampText, style.stampVars, values);
+  const { color, size } = style;
+  const time = Date.now();
+  commit([
+    ...annotations(),
+    {
+      kind: "stamp",
+      id: newId(),
+      x: p.x,
+      y: p.y,
+      color,
+      size,
+      stampText: text,
+      stampVars: vars,
+      stampBackground: style.stampBackground,
+      time,
+    },
+  ]);
+  const choice = currentStampChoice();
+  if (choice) recordUse(choice.key, snippetLabel(choice), choice.folder, renderSnippet(text, vars, time).length);
+}
+
+/**
+ * Picks the stamp content. For a selected stamp whose new snippet has input
+ * fields, asks for them; the stamp then stores the filled-in text.
+ */
+async function chooseStamp(choice: StampChoice) {
+  const sel = selected();
+  if (sel?.kind === "stamp" && (inputFields(choice.text).length > 0 || choiceVars(choice.text, choice.vars).length > 0)) {
+    const values = await askFields(choice.text, choice.vars);
+    if (values === null) return;
+    style = { ...style, stampText: choice.text, stampVars: choice.vars };
+    const { text, vars } = resolveForStamp(choice.text, choice.vars, values);
+    update(sel.id, { stampText: text, stampVars: vars });
+    return;
+  }
+  setStyle({ stampText: choice.text, stampVars: choice.vars });
+}
+
+/** Loads own and shared snippets and rebuilds the stamp list. */
 async function loadStampTemplates() {
-  const [settings, shared] = await Promise.all([loadSettings(), loadSharedTemplates()]);
-  const usable = (list: Template[]) => list.filter((t) => t.text.trim());
+  const [library, shared] = await Promise.all([loadLibrary(), loadSharedSnippets()]);
+  const usable = (s: Snippet) => s.text.trim() && !s.unsupported;
+  const toChoice = (folder: string) => (s: Snippet): StampChoice => ({ ...s, folder, key: statsKey(folder, s) });
   stampGroups = [
-    { title: "", templates: BUILTIN_TEMPLATES },
-    { title: "Eigene Vorlagen", templates: usable(settings.templates) },
-    { title: "Gemeinsame Vorlagen", templates: usable(shared.templates) },
+    { title: "", choices: builtinChoices },
+    ...library.folders.map((f) => ({
+      title: f.name,
+      choices: library.snippets.filter((s) => s.folder === f.id && usable(s)).map(toChoice(f.name)),
+    })),
   ];
+  for (const folder of [...new Set(shared.snippets.map((s) => s.folder))]) {
+    stampGroups.push({
+      title: `Gemeinsam · ${folder}`,
+      choices: shared.snippets.filter((s) => s.folder === folder && usable(s)).map(toChoice(`Gemeinsam/${folder}`)),
+    });
+  }
   renderStampTemplates();
 }
 
 function renderStampTemplates() {
   const list = $("#stamp-templates");
   list.replaceChildren();
+  stampChoices = stampGroups.flatMap((g) => g.choices);
   for (const group of stampGroups) {
-    if (group.templates.length === 0) continue;
+    if (group.choices.length === 0) continue;
     if (group.title) {
       const heading = document.createElement("span");
       heading.className = "choice-heading";
       heading.textContent = group.title;
       list.append(heading);
     }
-    for (const t of group.templates) {
+    for (const choice of group.choices) {
       const button = document.createElement("button");
-      button.dataset.stampTemplate = t.text;
+      button.dataset.stampChoice = String(stampChoices.indexOf(choice));
       const name = document.createElement("span");
-      name.textContent = templateLabel(t);
+      name.textContent = snippetLabel(choice);
       const preview = document.createElement("span");
       preview.className = "preview";
       button.append(name, preview);
@@ -1057,7 +1121,7 @@ async function init() {
   setTool(tool);
 
   renderStampTemplates();
-  void loadStampTemplates().catch((e) => toast(`Stempelvorlagen konnten nicht geladen werden: ${e}`, true));
+  void loadStampTemplates().catch((e) => toast(`Textbausteine konnten nicht geladen werden: ${e}`, true));
   await listen("settings-changed", () => void loadStampTemplates());
 
   // Captures arriving while the editor is open.
