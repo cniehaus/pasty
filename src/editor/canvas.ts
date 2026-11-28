@@ -90,6 +90,10 @@ export class AnnotationCanvas {
   tool = "select";
 
   private readonly blurNode: Konva.Image;
+  /** Checkerboard behind the image where the canvas grew beyond it
+   *  (transparent in the export). */
+  private readonly backdropLayer = new Konva.Layer({ listening: false });
+  private readonly backdrop = new Konva.Rect({ fillPatternImage: checkerboard() as unknown as HTMLImageElement });
   /** Image, blurred copy and highlighter strokes share one layer, so the
    *  highlighter can multiply with the image pixels. */
   private readonly baseLayer = new Konva.Layer();
@@ -152,7 +156,8 @@ export class AnnotationCanvas {
     });
     this.dimLayer.add(this.dimShape);
     this.uiLayer.add(this.transformer);
-    this.stage.add(this.baseLayer, this.redactLayer, this.dimLayer, this.annotationLayer, this.uiLayer);
+    this.backdropLayer.add(this.backdrop);
+    this.stage.add(this.backdropLayer, this.baseLayer, this.redactLayer, this.dimLayer, this.annotationLayer, this.uiLayer);
 
     this.stage.on("mousedown touchstart", (e) => {
       this.suppressClick = false;
@@ -258,12 +263,6 @@ export class AnnotationCanvas {
     this.annotationLayer.destroyChildren();
     this.spotlights = [];
 
-    const crop = cropOf(annotations);
-    const region = crop ? { x: crop.x, y: crop.y, width: crop.width, height: crop.height } : this.fullImage();
-    if (JSON.stringify(region) !== JSON.stringify(this.region)) {
-      this.region = region;
-      this.applyFit();
-    }
 
     this.updateBase(annotations.filter((a): a is Redaction => a.kind === "redact"));
     const blur = annotations.some((a) => a.kind === "magnifier" && a.blurOutside);
@@ -297,12 +296,45 @@ export class AnnotationCanvas {
     }
     this.dimShape.visible(this.spotlights.length > 0);
     this.dimLayer.batchDraw();
+
+    // Without a crop the canvas grows to whatever sticks out of the image.
+    const crop = cropOf(annotations);
+    const region = crop ? { x: crop.x, y: crop.y, width: crop.width, height: crop.height } : this.contentBounds();
+    if (JSON.stringify(region) !== JSON.stringify(this.region)) {
+      this.region = region;
+      this.applyFit();
+    }
+    this.backdrop.setAttrs({ ...this.region, fillPatternScale: { x: 1 / this.scale, y: 1 / this.scale } });
+  }
+
+  /** Image plus everything drawn, rounded outwards to whole pixels. */
+  private contentBounds(): Rect {
+    const full = this.fullImage();
+    let left = full.x;
+    let top = full.y;
+    let right = full.x + full.width;
+    let bottom = full.y + full.height;
+    const layers = [this.annotationLayer, this.redactLayer, this.highlightGroup];
+    for (const layer of layers) {
+      for (const node of layer.getChildren()) {
+        // Relative to the layer: image pixels, independent of the zoom.
+        const r = node.getClientRect({ relativeTo: layer as Konva.Container });
+        left = Math.min(left, r.x);
+        top = Math.min(top, r.y);
+        right = Math.max(right, r.x + r.width);
+        bottom = Math.max(bottom, r.y + r.height);
+      }
+    }
+    const x = Math.floor(left);
+    const y = Math.floor(top);
+    return { x, y, width: Math.ceil(right) - x, height: Math.ceil(bottom) - y };
   }
 
   /** Renders the annotated image at full resolution. */
   async exportPng(): Promise<Blob> {
     const r = this.region;
     this.uiLayer.visible(false);
+    this.backdropLayer.visible(false);
     this.stage.scale({ x: 1, y: 1 });
     this.stage.size({ width: r.width, height: r.height });
     this.stage.position({ x: -r.x, y: -r.y });
@@ -314,6 +346,7 @@ export class AnnotationCanvas {
     } finally {
       this.applyFit();
       this.uiLayer.visible(true);
+      this.backdropLayer.visible(true);
     }
   }
 
@@ -1129,6 +1162,20 @@ function boxBlur(
     }
   }
   return out;
+}
+
+/** Light grey checkerboard tile, the usual sign for transparency. */
+function checkerboard(): HTMLCanvasElement {
+  const cell = 8;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = cell * 2;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, cell * 2, cell * 2);
+  ctx.fillStyle = "#dcdcdc";
+  ctx.fillRect(0, 0, cell, cell);
+  ctx.fillRect(cell, cell, cell, cell);
+  return canvas;
 }
 
 /** Rectangle or ellipse filling the box (0, 0, width, height). */
