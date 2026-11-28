@@ -14,6 +14,7 @@ export default defineConfig(() => ({
         about: "about.html",
         snippets: "snippets.html",
         picker: "picker.html",
+        settings: "settings.html",
       },
     },
   },

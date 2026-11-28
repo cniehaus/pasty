@@ -7,6 +7,7 @@
 //   [[Feld]]   input field, asked for when the snippet is used
 
 import { invoke } from "@tauri-apps/api/core";
+import type { Shortcuts } from "./shortcut-format";
 
 /** espanso variable: `{ name, type, params }`. */
 export interface Var {
@@ -41,6 +42,8 @@ export interface Settings {
   statsEnabled: boolean;
   /** Replace triggers (@@…) while typing. */
   expandEnabled: boolean;
+  /** Global shortcuts; changed only via `set_shortcut` (Rust). */
+  shortcuts: Shortcuts;
 }
 
 export interface Library {
@@ -254,4 +257,7 @@ export function newId(): string {
 export const loadLibrary = () => invoke<Library>("get_library");
 export const saveLibrary = (library: Library) => invoke("save_library", { library });
 export const loadSharedSnippets = () => invoke<SharedSnippets>("shared_snippets");
-export const showSnippets = (settings = false) => invoke("show_snippets", { settings });
+export const showSnippets = () => invoke("show_snippets");
+export const showSettings = () => invoke("show_settings");
+export const getSettings = () => invoke<Settings>("get_settings");
+export const updateSettings = (settings: Settings) => invoke("update_settings", { settings });

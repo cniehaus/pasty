@@ -735,3 +735,24 @@ select:disabled {
 .stats-table .muted {
   color: var(--muted);
 }
+
+.shortcuts {
+  display: grid;
+  grid-template-columns: 1fr 170px auto auto;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.shortcut-field {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.shortcut-field.recording {
+  border-color: var(--accent);
+  color: var(--accent);
+}

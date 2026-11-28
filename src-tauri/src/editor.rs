@@ -39,7 +39,13 @@ pub fn show(app: &AppHandle) {
         notice::info(
             app,
             "Noch keine Aufnahmen",
-            "Mit „Bereich aufnehmen“ (⌘⇧2 bzw. Strg+Umschalt+2) entsteht die erste Aufnahme.",
+            &format!(
+                "Mit „Bereich aufnehmen“ ({}) entsteht die erste Aufnahme.",
+                crate::shortcuts::display(&crate::shortcuts::current(
+                    app,
+                    crate::shortcuts::Action::Capture
+                ))
+            ),
         );
     } else if let Err(e) = create(app) {
         notice::error(app, "Editor konnte nicht geöffnet werden", &e);

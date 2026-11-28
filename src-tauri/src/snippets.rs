@@ -6,7 +6,6 @@
 //! (e.g. on a NAS); they are read-only in Pasta. The last copy read
 //! successfully is cached, so they stay available offline.
 //!
-//! `settings.json` holds the remaining settings (shared folder, statistics).
 
 use std::{
     fs,
@@ -17,15 +16,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::espanso::{self, Snippet};
+use crate::{
+    espanso::{self, Snippet},
+    settings::{self, CHANGED_EVENT, SETTINGS_FILE, Settings},
+};
 
 const MATCH_DIR: &str = "match";
-const SETTINGS_FILE: &str = "settings.json";
 const SHARED_CACHE_FILE: &str = "gemeinsame-bausteine.json";
-/// Sent to all windows after snippets or settings changed.
-pub const CHANGED_EVENT: &str = "settings-changed";
-/// Asks an open snippets window to show the settings section.
-const SHOW_SETTINGS_EVENT: &str = "show-settings";
+/// Sent after espanso files were imported (the snippets window reloads).
+const IMPORTED_EVENT: &str = "snippets-imported";
 const WINDOW_LABEL: &str = "snippets";
 
 /// One own folder = one match file.
@@ -37,42 +36,6 @@ pub struct Folder {
     /// Other top-level keys of the file (global_vars, imports …).
     #[serde(default)]
     pub extra: Map<String, Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Settings {
-    /// Folder with shared `.yml` files; empty = none.
-    #[serde(default)]
-    pub shared_folder: String,
-    #[serde(default = "yes")]
-    pub stats_enabled: bool,
-    /// Replace triggers (`@@…`) while typing.
-    #[serde(default = "yes")]
-    pub expand_enabled: bool,
-    /// Shortcuts already reported as taken, so the notice isn't repeated
-    /// at every start.
-    #[serde(default)]
-    pub taken_shortcuts: Vec<String>,
-    /// The first-start hint (where to find the tray icon) was shown.
-    #[serde(default)]
-    pub welcome_shown: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            shared_folder: String::new(),
-            stats_enabled: true,
-            expand_enabled: true,
-            taken_shortcuts: Vec::new(),
-            welcome_shown: false,
-        }
-    }
 }
 
 /// What the snippets window edits.
@@ -93,27 +56,8 @@ pub struct SharedSnippets {
     ok: bool,
 }
 
-fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
-}
-
 fn match_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(config_dir(app)?.join(MATCH_DIR))
-}
-
-pub fn load_settings(app: &AppHandle) -> Settings {
-    config_dir(app)
-        .ok()
-        .and_then(|dir| fs::read_to_string(dir.join(SETTINGS_FILE)).ok())
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
-}
-
-pub fn save_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    fs::write(config_dir(app)?.join(SETTINGS_FILE), json).map_err(|e| e.to_string())
+    Ok(settings::config_dir(app)?.join(MATCH_DIR))
 }
 
 /// `.yml`/`.yaml` files in `dir` that espanso loads automatically (files
@@ -193,7 +137,7 @@ fn load_library(app: &AppHandle) -> Result<Library, String> {
     Ok(Library {
         folders,
         snippets,
-        settings: load_settings(app),
+        settings: settings::load(app),
     })
 }
 
@@ -237,7 +181,7 @@ pub fn save_library(app: AppHandle, library: Library) -> Result<(), String> {
             let _ = fs::remove_file(path);
         }
     }
-    save_settings(&app, &library.settings)?;
+    // Settings are saved by the settings window, not here.
     let _ = app.emit(CHANGED_EVENT, ());
     Ok(())
 }
@@ -245,7 +189,7 @@ pub fn save_library(app: AppHandle, library: Library) -> Result<(), String> {
 /// Reads the shared snippets; async because a network drive may be slow.
 #[tauri::command]
 pub async fn shared_snippets(app: AppHandle) -> SharedSnippets {
-    let folder = load_settings(&app).shared_folder;
+    let folder = settings::load(&app).shared_folder;
     let folder = folder.trim();
     if folder.is_empty() {
         return SharedSnippets {
@@ -255,7 +199,7 @@ pub async fn shared_snippets(app: AppHandle) -> SharedSnippets {
         };
     }
     let dir = PathBuf::from(folder);
-    let cache = config_dir(&app).map(|d| d.join(SHARED_CACHE_FILE));
+    let cache = settings::config_dir(&app).map(|d| d.join(SHARED_CACHE_FILE));
 
     let problem = match match_files(&dir) {
         Ok(files) if files.is_empty() => "Im Ordner liegen keine .yml-Dateien.".to_string(),
@@ -329,7 +273,7 @@ pub async fn shared_snippets(app: AppHandle) -> SharedSnippets {
 /// overwritten). Returns how many files were copied.
 #[tauri::command]
 pub fn copy_to_shared(app: AppHandle) -> Result<usize, String> {
-    let target = PathBuf::from(load_settings(&app).shared_folder.trim());
+    let target = PathBuf::from(settings::load(&app).shared_folder.trim());
     if !target.is_dir() {
         return Err("Der gemeinsame Ordner ist nicht erreichbar.".into());
     }
@@ -361,6 +305,7 @@ pub fn import_files(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, S
         names.push(name);
     }
     let _ = app.emit(CHANGED_EVENT, ());
+    let _ = app.emit(IMPORTED_EVENT, ());
     Ok(names)
 }
 
@@ -453,7 +398,7 @@ fn migrate_old_settings(app: &AppHandle, dir: &Path) {
         folder: String,
     }
 
-    let Ok(path) = config_dir(app).map(|d| d.join(SETTINGS_FILE)) else {
+    let Ok(path) = settings::config_dir(app).map(|d| d.join(SETTINGS_FILE)) else {
         return;
     };
     let Some(old) = fs::read_to_string(&path)
@@ -505,7 +450,7 @@ fn migrate_old_settings(app: &AppHandle, dir: &Path) {
         }
     }
     // Keep only the settings that remain in settings.json.
-    let _ = save_settings(
+    let _ = settings::save(
         app,
         &Settings {
             shared_folder: old.shared_folder,
@@ -517,30 +462,22 @@ fn migrate_old_settings(app: &AppHandle, dir: &Path) {
 
 // --------------------------------------------------------------- window ---
 
-/// Opens (or focuses) the snippets window; with `settings`, on the settings
-/// section.
-pub fn show(app: &AppHandle, settings: bool) {
+/// Opens (or focuses) the snippets window.
+pub fn show(app: &AppHandle) {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         let _ = window.unminimize();
         let _ = window.set_focus();
-        if settings {
-            let _ = window.emit(SHOW_SETTINGS_EVENT, ());
-        }
         return;
     }
-    let page = if settings {
-        "snippets.html#einstellungen"
-    } else {
-        "snippets.html"
-    };
-    let built = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App(page.into()))
-        .title("Textbausteine")
-        .inner_size(1080.0, 700.0)
-        .min_inner_size(820.0, 480.0)
-        .center()
-        .build();
+    let built =
+        WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("snippets.html".into()))
+            .title("Textbausteine")
+            .inner_size(1080.0, 700.0)
+            .min_inner_size(820.0, 480.0)
+            .center()
+            .build();
     match built {
         Ok(window) => {
             crate::notice::bring_to_front(app);
@@ -551,8 +488,8 @@ pub fn show(app: &AppHandle, settings: bool) {
 }
 
 #[tauri::command]
-pub fn show_snippets(app: AppHandle, settings: bool) {
-    show(&app, settings);
+pub fn show_snippets(app: AppHandle) {
+    show(&app);
 }
 
 #[cfg(test)]

@@ -127,7 +127,7 @@ geplant).
 
 ## Textbausteine
 
-Bausteine werden im **Format von espanso** gespeichert (https://espanso.org/docs/), damit die Dateien austauschbar sind. Jeder Ordner ist eine Datei `match/<Ordner>.yml` im Konfigurationsordner der App (bewusst nicht der Ordner von espanso: laufen beide Programme, würde jedes Kürzel doppelt ersetzt). Verwaltet werden sie im Fenster **Textbausteine** (Tray-Menü; ⌘, bzw. Strg+, öffnet es bei den Einstellungen).
+Bausteine werden im **Format von espanso** gespeichert (https://espanso.org/docs/), damit die Dateien austauschbar sind. Jeder Ordner ist eine Datei `match/<Ordner>.yml` im Konfigurationsordner der App (bewusst nicht der Ordner von espanso: laufen beide Programme, würde jedes Kürzel doppelt ersetzt). Verwaltet werden sie im Fenster **Textbausteine** (Tray-Menü). Gemeinsamer Ordner, Kürzel beim Tippen, Dateien und Statistik-Schalter stehen im Fenster **Einstellungen** (⌘, bzw. Strg+,, Tray-Menü), zusammen mit den Tastenkürzeln.
 
 | Pasta | espanso |
 | --- | --- |
@@ -142,6 +142,7 @@ Bausteine werden im **Format von espanso** gespeichert (https://espanso.org/docs
 - **Gemeinsame Bausteine:** Pasta liest alle `.yml`-Dateien eines wählbaren Ordners (z. B. NAS; Dateien mit `_` am Anfang nicht, wie bei espanso). Nur lesbar, als eigene kopierbar. Die letzte erfolgreich gelesene Fassung gilt, wenn der Ordner nicht erreichbar ist. Eigene Dateien lassen sich per Knopf in den gemeinsamen Ordner kopieren, espanso-Dateien als Ordner übernehmen.
 - **Einfügen (Auswahlfenster):** ⌘⇧Leertaste bzw. Strg+Umschalt+Leertaste (auch Tray-Menü „Baustein einfügen …“) öffnet ein Suchfenster über dem aktiven Programm; meistgenutzte Bausteine zuerst. ↩ fragt Eingabefelder ab und fügt den Text über die Zwischenablage ein (⌘V/Strg+V simuliert), danach wird die vorherige Zwischenablage (Text oder Bild) wiederhergestellt. macOS braucht dafür die Freigabe „Bedienungshilfen“; ohne sie bleibt der Text in der Zwischenablage. Code: `picker.rs`, `paste.rs`, `src/picker.ts`.
 - **Stempel:** kann jeden unterstützten Baustein stempeln; Eingabefelder und Auswahlen werden beim Setzen abgefragt, Datumsvariablen mit dem Zeitpunkt des Setzens ausgewertet.
+- **Tastenkürzel** (Fenster Einstellungen): Bereich aufnehmen, ganzer Bildschirm und Baustein einfügen sind frei wählbar oder abschaltbar; gespeichert als Accelerator (`CmdOrCtrl+Shift+2`) in `settings.json`. Belegte Kürzel meldet Pasta einmal beim Start, beim Ändern sofort. Code: `shortcuts.rs`, `src/shortcut-format.ts`.
 - **Statistik** (abschaltbar, nur lokal in `stats.json`): Verwendungen und nicht getippte Zeichen pro Baustein und Tag; Ansicht nach Zeitraum (heute, 7/30 Tage, gesamt), Zeitersparnis bei 200 Zeichen pro Minute, löschbar. Gezählt wird zurzeit das Stempeln, später auch Einfügen und Ersetzen beim Tippen.
 - **Übernahme:** Stempelvorlagen aus 0.1.10 (`{datum}` …) werden beim ersten Start in `match/Stempel.yml` umgewandelt.
 

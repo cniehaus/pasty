@@ -15,6 +15,8 @@ mod notice;
 mod overlay;
 mod paste;
 mod picker;
+mod settings;
+mod shortcuts;
 mod snippets;
 mod stats;
 mod store;
@@ -29,90 +31,21 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::ShortcutState;
+
+use crate::shortcuts::Action;
 
 pub(crate) const TRAY_ID: &str = "pasta-tray";
 
-/// Primary modifier key: Cmd on macOS, Ctrl elsewhere.
-#[cfg(target_os = "macos")]
-const PRIMARY: Modifiers = Modifiers::SUPER;
-#[cfg(not(target_os = "macos"))]
-const PRIMARY: Modifiers = Modifiers::CONTROL;
-
-/// Shortcut for "capture region": Cmd+Shift+2 / Ctrl+Shift+2.
-/// (Cmd+Shift+3/4/5 are already taken by macOS.)
-fn capture_shortcut() -> Shortcut {
-    Shortcut::new(Some(PRIMARY | Modifiers::SHIFT), Code::Digit2)
-}
-
-/// Shortcut for "capture full screen": Cmd+Shift+1 / Ctrl+Shift+1.
-fn full_screen_shortcut() -> Shortcut {
-    Shortcut::new(Some(PRIMARY | Modifiers::SHIFT), Code::Digit1)
-}
-
-/// Shortcut for the snippet picker: Cmd+Shift+Space / Ctrl+Shift+Space.
-fn picker_shortcut() -> Shortcut {
-    Shortcut::new(Some(PRIMARY | Modifiers::SHIFT), Code::Space)
-}
-
-/// Triggered by the global shortcut or the tray menu.
+/// Triggered by the tray menu.
 fn start_capture(app: &AppHandle) {
     overlay::start(app);
-}
-
-/// Shortcut as shown to the user, e.g. "Strg+Umschalt+1".
-#[cfg(target_os = "macos")]
-const SHORTCUT_PREFIX: &str = "⌘⇧";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_PREFIX: &str = "Strg+Umschalt+";
-
-/// Registers the global shortcuts. Shortcuts another app already owns are
-/// reported once in a single notice (not at every start); the functions
-/// remain available in the tray menu.
-fn register_shortcuts(app: &AppHandle) {
-    let shortcuts = [
-        (capture_shortcut(), "2", "Bereich aufnehmen"),
-        (full_screen_shortcut(), "1", "Ganzen Bildschirm aufnehmen"),
-        (picker_shortcut(), "Leertaste", "Baustein einfügen"),
-    ];
-    let mut taken = Vec::new();
-    for (shortcut, key, action) in shortcuts {
-        if let Err(e) = app.global_shortcut().register(shortcut) {
-            log::warn!("shortcut for {action} not available: {e}");
-            taken.push(format!("{SHORTCUT_PREFIX}{key} ({action})"));
-        }
-    }
-
-    let mut settings = snippets::load_settings(app);
-    let new: Vec<&String> = taken
-        .iter()
-        .filter(|t| !settings.taken_shortcuts.contains(t))
-        .collect();
-    if !new.is_empty() {
-        let list = new
-            .iter()
-            .map(|t| format!("• {t}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        notice::warning(
-            app,
-            "Tastenkürzel belegt",
-            &format!(
-                "Diese Tastenkürzel verwendet schon ein anderes Programm:\n\n{list}\n\n\
-                 Die Funktionen gehen weiterhin über das {}.\n\n\
-                 Dieser Hinweis erscheint nur einmal.",
-                notice::TRAY_PLACE
-            ),
-        );
-    }
-    settings.taken_shortcuts = taken;
-    let _ = snippets::save_settings(app, &settings);
 }
 
 /// Windows hides new tray icons behind the ^ arrow; at the first start,
 /// say where Pasta is (macOS shows it in the menu bar).
 fn welcome(app: &AppHandle) {
-    let mut settings = snippets::load_settings(app);
+    let mut settings = settings::load(app);
     if settings.welcome_shown {
         return;
     }
@@ -120,12 +53,16 @@ fn welcome(app: &AppHandle) {
     notice::info(
         app,
         "Pasta läuft",
-        "Pasta findest du unten rechts in der Taskleiste – Windows zeigt neue Symbole oft erst nach einem Klick auf den Pfeil ^ neben der Uhr.\n\n\
-         Tipp: Das Symbol lässt sich mit der Maus aus diesem Bereich direkt in die Taskleiste ziehen, dann bleibt es sichtbar.\n\n\
-         Bereich aufnehmen: Strg+Umschalt+2 · Baustein einfügen: Strg+Umschalt+Leertaste",
+        &format!(
+            "Pasta findest du unten rechts in der Taskleiste – Windows zeigt neue Symbole oft erst nach einem Klick auf den Pfeil ^ neben der Uhr.\n\n\
+             Tipp: Das Symbol lässt sich mit der Maus aus diesem Bereich direkt in die Taskleiste ziehen, dann bleibt es sichtbar.\n\n\
+             Bereich aufnehmen: {} · Baustein einfügen: {}",
+            shortcuts::display(&shortcuts::current(app, Action::Capture)),
+            shortcuts::display(&shortcuts::current(app, Action::Picker)),
+        ),
     );
     settings.welcome_shown = true;
-    let _ = snippets::save_settings(app, &settings);
+    let _ = settings::save(app, &settings);
 }
 
 /// Serves images from the [`store::ImageStore`] to the webviews.
@@ -185,20 +122,30 @@ fn open_log_dir(app: &AppHandle) {
     }
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let capture = MenuItem::with_id(
-        app,
-        "capture",
-        "Bereich aufnehmen",
-        true,
-        Some("CmdOrCtrl+Shift+2"), // display hint only
-    )?;
-    let full_screen = MenuItem::with_id(
+/// Menu item showing the configured shortcut of `action` (display only;
+/// the global shortcut does the work).
+fn shortcut_item(
+    app: &AppHandle,
+    id: &str,
+    text: &str,
+    action: Action,
+) -> tauri::Result<MenuItem<tauri::Wry>> {
+    let accelerator = shortcuts::current(app, action);
+    if !accelerator.is_empty()
+        && let Ok(item) = MenuItem::with_id(app, id, text, true, Some(accelerator.as_str()))
+    {
+        return Ok(item);
+    }
+    MenuItem::with_id(app, id, text, true, None::<&str>)
+}
+
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let capture = shortcut_item(app, "capture", "Bereich aufnehmen", Action::Capture)?;
+    let full_screen = shortcut_item(
         app,
         "full-screen",
         "Ganzen Bildschirm aufnehmen",
-        true,
-        Some("CmdOrCtrl+Shift+1"),
+        Action::FullScreen,
     )?;
     let window_item = MenuItem::with_id(app, "window", "Fenster aufnehmen", true, None::<&str>)?;
     let delay_3 = MenuItem::with_id(
@@ -216,13 +163,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let editor_item = MenuItem::with_id(app, "editor", "Editor öffnen", true, None::<&str>)?;
-    let picker_item = MenuItem::with_id(
-        app,
-        "picker",
-        "Baustein einfügen …",
-        true,
-        Some("CmdOrCtrl+Shift+Space"),
-    )?;
+    let picker_item = shortcut_item(app, "picker", "Baustein einfügen …", Action::Picker)?;
     let snippets_item = MenuItem::with_id(app, "snippets", "Textbausteine …", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Einstellungen …", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "about", "Über Pasta …", true, None::<&str>)?;
@@ -231,7 +172,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Pasta beenden", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let separator2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(
+    Menu::with_items(
         app,
         &[
             &capture,
@@ -250,8 +191,18 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &separator2,
             &quit,
         ],
-    )?;
+    )
+}
 
+/// Shows changed shortcuts in the tray menu.
+pub(crate) fn refresh_tray_menu(app: &AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), tray_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = tray_menu(app)?;
     let (icon, is_template) = tray_icon(app)?;
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
@@ -268,8 +219,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "capture-10s" => overlay::start_after(app, 10),
             "editor" => editor::show(app),
             "picker" => picker::show(app),
-            "snippets" => snippets::show(app, false),
-            "settings" => snippets::show(app, true),
+            "snippets" => snippets::show(app),
+            "settings" => settings::show(app),
             "about" => notice::about(app),
             "logs" => open_log_dir(app),
             "restart" => app.restart(),
@@ -305,7 +256,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<()> {
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
         if event.id() == "app-settings" {
-            snippets::show(app, true);
+            settings::show(app);
         }
     });
     Ok(())
@@ -318,6 +269,7 @@ pub fn run() {
         .manage(overlay::OverlayState::default())
         .manage(picker::PickerState::default())
         .manage(expander::ExpanderState::default())
+        .manage(shortcuts::ShortcutState::default())
         .register_uri_scheme_protocol("pasta", |ctx, request| {
             serve_image(ctx.app_handle(), request.uri().path())
         })
@@ -337,6 +289,8 @@ pub fn run() {
             picker::hide_picker,
             picker::present_picker,
             expander::set_triggers,
+            shortcuts::set_shortcut,
+            shortcuts::pause_shortcuts,
             picker::insert_text,
             snippets::get_library,
             snippets::save_library,
@@ -345,6 +299,9 @@ pub fn run() {
             snippets::import_files,
             snippets::open_match_folder,
             snippets::show_snippets,
+            settings::get_settings,
+            settings::update_settings,
+            settings::show_settings,
             stats::record_use,
             stats::get_stats,
             stats::clear_stats,
@@ -365,13 +322,7 @@ pub fn run() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    if *shortcut == capture_shortcut() {
-                        start_capture(app);
-                    } else if *shortcut == full_screen_shortcut() {
-                        overlay::capture_full_screen(app);
-                    } else if *shortcut == picker_shortcut() {
-                        picker::show(app);
-                    }
+                    shortcuts::handle(app, shortcut);
                 })
                 .build(),
         )
@@ -385,7 +336,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             build_app_menu(app.handle())?;
             welcome(app.handle());
-            register_shortcuts(app.handle());
+            shortcuts::register_at_start(app.handle());
             picker::create_hidden(app.handle());
             expander::start(app.handle());
             if !notice::screen_capture_allowed() {
@@ -411,7 +362,10 @@ pub fn run() {
         } => notice::info(
             _app,
             "Pasta läuft bereits",
-            "Pasta findest du oben rechts in der Menüleiste (Ravioli-Symbol).\n\nBereich aufnehmen: ⌘⇧2",
+            &format!(
+                "Pasta findest du oben rechts in der Menüleiste (Ravioli-Symbol).\n\nBereich aufnehmen: {}",
+                shortcuts::display(&shortcuts::current(_app, Action::Capture))
+            ),
         ),
         _ => {}
     });

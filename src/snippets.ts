@@ -1,11 +1,11 @@
 // Snippets window ("Textbausteine"): folders on the left, the snippet list
-// in the middle, editing on the right. Statistics and settings replace list
-// and editor. Own snippets are saved automatically (as espanso files);
-// shared ones are read-only.
+// in the middle, editing on the right. Statistics replace list and editor.
+// Own snippets are saved automatically (as espanso files); shared ones are
+// read-only. Settings have their own window (settings.ts).
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { SHORTCUT_DEFAULTS, formatShortcut } from "./shortcut-format";
 import {
   type Library,
   type SharedSnippets,
@@ -14,6 +14,7 @@ import {
   PRESET_VARS,
   TRIGGER_PREFIX,
   VALID_NAME,
+  getSettings,
   inputFields,
   loadLibrary,
   loadSharedSnippets,
@@ -21,6 +22,7 @@ import {
   newId,
   render as renderSnippet,
   saveLibrary,
+  showSettings,
   snippetLabel,
   syncPresetVars,
   usedVars,
@@ -34,8 +36,7 @@ type View =
   | { kind: "all" }
   | { kind: "folder"; id: string }
   | { kind: "shared"; folder: string | null }
-  | { kind: "stats" }
-  | { kind: "settings" };
+  | { kind: "stats" };
 
 interface StatsEntry {
   key: string;
@@ -47,9 +48,13 @@ interface StatsEntry {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-let library: Library = { folders: [], snippets: [], settings: { sharedFolder: "", statsEnabled: true, expandEnabled: true } };
+let library: Library = {
+  folders: [],
+  snippets: [],
+  settings: { sharedFolder: "", statsEnabled: true, expandEnabled: true, shortcuts: { ...SHORTCUT_DEFAULTS } },
+};
 let shared: SharedSnippets = { snippets: [], status: "", ok: true };
-let view: View = location.hash === "#einstellungen" ? { kind: "settings" } : { kind: "all" };
+let view: View = { kind: "all" };
 let selectedId: string | null = null;
 let search = "";
 let saveTimer: number | undefined;
@@ -193,7 +198,6 @@ function renderSidebar() {
   }
 
   $("open-stats").setAttribute("aria-current", String(view.kind === "stats"));
-  $("open-settings").setAttribute("aria-current", String(view.kind === "settings"));
 }
 
 function renameField(id: string, current: string): HTMLElement {
@@ -435,7 +439,9 @@ function updateDerived(s: Snippet) {
   hint.classList.toggle("error", !!problem);
   hint.textContent =
     problem ||
-    "Das Kürzel irgendwo tippen – Pasta ersetzt es durch den Baustein. Oder ⌘⇧Leertaste (Windows: Strg+Umschalt+Leertaste) und suchen.";
+    `Das Kürzel irgendwo tippen – Pasta ersetzt es durch den Baustein.${
+      library.settings.shortcuts.picker ? ` Oder ${formatShortcut(library.settings.shortcuts.picker)} drücken und suchen.` : ""
+    }`;
 
   const textIssue = isShared(s) ? "" : textProblem(s);
   $("text-problem").hidden = !textIssue;
@@ -551,59 +557,28 @@ function clearStats() {
   void invoke("clear_stats").then(renderStats);
 }
 
-// ------------------------------------------------------------ settings ---
+// -------------------------------------------------------- shared files ---
 
 async function reloadShared() {
-  const status = $("shared-status");
-  if (library.settings.sharedFolder.trim()) status.textContent = "Wird gelesen …";
   shared = await loadSharedSnippets();
-  status.textContent = shared.status;
-  status.classList.toggle("error", !shared.ok);
   if (selectedId?.startsWith("shared:") && !findSnippet(selectedId)) selectedId = null;
   render();
 }
 
-async function setSharedFolder(folder: string) {
-  library.settings.sharedFolder = folder.trim();
-  $<HTMLInputElement>("shared-folder").value = library.settings.sharedFolder;
-  // Save first: the shared snippets are read from the saved folder.
-  clearTimeout(saveTimer);
-  saveTimer = undefined;
-  await saveLibrary(library);
-  await reloadShared();
+/** Settings changed in the settings window (shared folder, shortcuts …). */
+async function reloadSettings() {
+  const before = library.settings.sharedFolder;
+  library.settings = await getSettings();
+  if (library.settings.sharedFolder !== before) await reloadShared();
+  else render();
 }
 
-async function pickSharedFolder() {
-  const folder = await open({ directory: true, defaultPath: library.settings.sharedFolder || undefined });
-  if (typeof folder === "string") await setSharedFolder(folder);
-}
-
-async function importFiles() {
-  const status = $("files-status");
-  const picked = await open({ multiple: true, filters: [{ name: "espanso-Dateien", extensions: ["yml", "yaml"] }] });
-  const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-  if (paths.length === 0) return;
+/** espanso files were imported (settings window): reload own snippets. */
+async function reloadLibrary() {
   await flushSave();
-  try {
-    const names = await invoke<string[]>("import_files", { paths });
-    library = await loadLibrary();
-    status.textContent = `Übernommen als Ordner: ${names.join(", ")}`;
-    render();
-  } catch (e) {
-    status.textContent = `Übernehmen fehlgeschlagen: ${e}`;
-  }
-}
-
-async function copyToShared() {
-  const status = $("files-status");
-  await flushSave();
-  try {
-    const count = await invoke<number>("copy_to_shared");
-    status.textContent = `${count} Datei(en) in den gemeinsamen Ordner kopiert.`;
-    await reloadShared();
-  } catch (e) {
-    status.textContent = String(e);
-  }
+  library = await loadLibrary();
+  selectedId = null;
+  render();
 }
 
 // ---------------------------------------------------------------- view ---
@@ -616,10 +591,9 @@ function setView(next: View) {
 }
 
 function render() {
-  const wide = view.kind === "settings" || view.kind === "stats";
+  const wide = view.kind === "stats";
   $("list-pane").hidden = wide;
   $("edit-pane").hidden = wide;
-  $("settings-pane").hidden = view.kind !== "settings";
   $("stats-pane").hidden = view.kind !== "stats";
   renderSidebar();
   if (view.kind === "stats") void renderStats();
@@ -627,16 +601,13 @@ function render() {
     renderList();
     renderEditor();
   }
-  $<HTMLButtonElement>("copy-to-shared").disabled = !library.settings.sharedFolder.trim();
 }
 
 // ---------------------------------------------------------------- init ---
 
 async function init() {
   library = await loadLibrary();
-  $<HTMLInputElement>("shared-folder").value = library.settings.sharedFolder;
-  $<HTMLInputElement>("stats-enabled").checked = library.settings.statsEnabled;
-  $<HTMLInputElement>("expand-enabled").checked = library.settings.expandEnabled;
+  library.settings.shortcuts = { ...SHORTCUT_DEFAULTS, ...library.settings.shortcuts };
 
   $("add-folder").addEventListener("click", addFolder);
   $("add-snippet").addEventListener("click", addSnippet);
@@ -645,7 +616,7 @@ async function init() {
   $("rename-folder").addEventListener("click", () => view.kind === "folder" && startRename(view.id));
   $("delete-folder").addEventListener("click", deleteFolder);
   $("open-stats").addEventListener("click", () => setView({ kind: "stats" }));
-  $("open-settings").addEventListener("click", () => setView({ kind: "settings" }));
+  $("open-settings").addEventListener("click", () => void showSettings());
   $<HTMLInputElement>("search").addEventListener("input", (e) => {
     search = (e.target as HTMLInputElement).value;
     renderList();
@@ -665,22 +636,6 @@ async function init() {
   });
   $<HTMLTextAreaElement>("text").addEventListener("input", (e) => editSelected({ text: (e.target as HTMLTextAreaElement).value }));
   $<HTMLSelectElement>("folder").addEventListener("change", (e) => editSelected({ folder: (e.target as HTMLSelectElement).value }));
-  $("pick-folder").addEventListener("click", () => void pickSharedFolder());
-  $("reload-shared").addEventListener("click", () => void reloadShared());
-  $<HTMLInputElement>("shared-folder").addEventListener("change", (e) =>
-    void setSharedFolder((e.target as HTMLInputElement).value),
-  );
-  $("open-match-folder").addEventListener("click", () => void invoke("open_match_folder"));
-  $("import").addEventListener("click", () => void importFiles());
-  $("copy-to-shared").addEventListener("click", () => void copyToShared());
-  $<HTMLInputElement>("expand-enabled").addEventListener("change", (e) => {
-    library.settings.expandEnabled = (e.target as HTMLInputElement).checked;
-    scheduleSave();
-  });
-  $<HTMLInputElement>("stats-enabled").addEventListener("change", (e) => {
-    library.settings.statsEnabled = (e.target as HTMLInputElement).checked;
-    scheduleSave();
-  });
   document.querySelectorAll<HTMLElement>("#stats-period [data-days]").forEach((b) =>
     b.addEventListener("click", () => {
       statsDays = Number(b.dataset.days);
@@ -692,7 +647,8 @@ async function init() {
   window.addEventListener("beforeunload", () => void flushSave());
   // Closing the window may not wait for a pending save.
   window.addEventListener("blur", () => void flushSave());
-  await listen("show-settings", () => setView({ kind: "settings" }));
+  await listen("settings-changed", () => void reloadSettings());
+  await listen("snippets-imported", () => void reloadLibrary());
 
   render();
   await reloadShared();

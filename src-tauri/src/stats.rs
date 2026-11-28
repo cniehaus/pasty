@@ -57,7 +57,7 @@ pub fn record_use(
     folder: String,
     chars: u64,
 ) -> Result<(), String> {
-    if !crate::snippets::load_settings(&app).stats_enabled {
+    if !crate::settings::load(&app).stats_enabled {
         return Ok(());
     }
     let mut stats = load(&app);

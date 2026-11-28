@@ -8,6 +8,7 @@ import { storedImageUrl } from "../images";
 import { AnnotationCanvas, FONT_FAMILY, TEXT_LINE_HEIGHT, textPadding, type Point } from "./canvas";
 import { History } from "./history";
 import { askFields } from "../fields-dialog";
+import { formatShortcut } from "../shortcut-format";
 import {
   type Snippet,
   type Var,
@@ -19,6 +20,7 @@ import {
   recordUse,
   render as renderSnippet,
   resolveForStamp,
+  showSettings,
   showSnippets,
   snippetLabel,
   statsKey,
@@ -827,7 +829,7 @@ function setupHelpMenu() {
   };
   const actions: Record<string, () => void> = {
     snippets: () => void showSnippets(),
-    settings: () => void showSnippets(true),
+    settings: () => void showSettings(),
   };
 
   button.addEventListener("click", () => setOpen(menu.hasAttribute("hidden")));
@@ -999,7 +1001,7 @@ window.addEventListener("keydown", (e) => {
     void copyToClipboard();
   } else if (mod && key === ",") {
     e.preventDefault();
-    void showSnippets(true);
+    void showSettings();
   } else if (mod && key === "s") {
     e.preventDefault();
     void (e.shiftKey ? saveAs() : saveTo(defaultFileName()));
@@ -1070,6 +1072,8 @@ async function chooseStamp(choice: StampChoice) {
 /** Loads own and shared snippets and rebuilds the stamp list. */
 async function loadStampTemplates() {
   const [library, shared] = await Promise.all([loadLibrary(), loadSharedSnippets()]);
+  const capture = library.settings.shortcuts?.capture;
+  $("#new-capture").title = capture ? `Neue Aufnahme (${formatShortcut(capture)})` : "Neue Aufnahme";
   const usable = (s: Snippet) => s.text.trim() && !s.unsupported;
   const toChoice = (folder: string) => (s: Snippet): StampChoice => ({ ...s, folder, key: statsKey(folder, s) });
   stampGroups = [
