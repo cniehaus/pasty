@@ -50,6 +50,13 @@ pub struct Settings {
     /// Replace triggers (`@@…`) while typing.
     #[serde(default = "yes")]
     pub expand_enabled: bool,
+    /// Shortcuts already reported as taken, so the notice isn't repeated
+    /// at every start.
+    #[serde(default)]
+    pub taken_shortcuts: Vec<String>,
+    /// The first-start hint (where to find the tray icon) was shown.
+    #[serde(default)]
+    pub welcome_shown: bool,
 }
 
 fn yes() -> bool {
@@ -62,6 +69,8 @@ impl Default for Settings {
             shared_folder: String::new(),
             stats_enabled: true,
             expand_enabled: true,
+            taken_shortcuts: Vec::new(),
+            welcome_shown: false,
         }
     }
 }
@@ -102,7 +111,7 @@ pub fn load_settings(app: &AppHandle) -> Settings {
         .unwrap_or_default()
 }
 
-fn save_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
+pub fn save_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     fs::write(config_dir(app)?.join(SETTINGS_FILE), json).map_err(|e| e.to_string())
 }

@@ -10,8 +10,19 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 const SCREEN_CAPTURE_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
+/// Where Pasta's icon is, for texts like "über das {TRAY_PLACE}".
+#[cfg(target_os = "macos")]
+pub const TRAY_PLACE: &str = "Pasta-Symbol oben rechts in der Menüleiste";
+#[cfg(not(target_os = "macos"))]
+pub const TRAY_PLACE: &str =
+    "Pasta-Symbol unten rechts in der Taskleiste (ggf. hinter dem Pfeil ^ neben der Uhr)";
+
 pub fn info(app: &AppHandle, title: &str, message: &str) {
     show(app, title, message, MessageDialogKind::Info);
+}
+
+pub fn warning(app: &AppHandle, title: &str, message: &str) {
+    show(app, title, message, MessageDialogKind::Warning);
 }
 
 /// Logs the error and tells the user.
@@ -20,9 +31,7 @@ pub fn error(app: &AppHandle, title: &str, message: &str) {
     show(
         app,
         title,
-        &format!(
-            "{message}\n\nDetails stehen im Protokoll (Menüleiste → Pasta → Protokoll öffnen)."
-        ),
+        &format!("{message}\n\nDetails stehen im Protokoll ({TRAY_PLACE} → Protokoll öffnen)."),
         MessageDialogKind::Error,
     );
 }
@@ -104,7 +113,7 @@ pub fn request_screen_capture(app: &AppHandle) {
         .message(
             "Für Bildschirmfotos braucht Pasta die Berechtigung „Bildschirm- & Systemaudioaufnahme“.\n\n\
              1. In den Systemeinstellungen bei Pasta den Schalter einschalten.\n\
-             2. Danach Pasta neu starten: Menüleiste → Pasta → Pasta neu starten.",
+             2. Danach Pasta neu starten: Pasta-Symbol in der Menüleiste → Pasta neu starten.",
         )
         .title("Bildschirmaufnahme erlauben")
         .kind(MessageDialogKind::Warning)

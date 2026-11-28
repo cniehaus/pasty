@@ -60,18 +60,72 @@ fn start_capture(app: &AppHandle) {
     overlay::start(app);
 }
 
-/// Registers a global shortcut; if another app owns it, says so instead of
-/// failing (the tray menu still works).
-fn register_shortcut(app: &AppHandle, shortcut: Shortcut, action: &str) {
-    if let Err(e) = app.global_shortcut().register(shortcut) {
-        notice::error(
+/// Shortcut as shown to the user, e.g. "Strg+Umschalt+1".
+#[cfg(target_os = "macos")]
+const SHORTCUT_PREFIX: &str = "⌘⇧";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_PREFIX: &str = "Strg+Umschalt+";
+
+/// Registers the global shortcuts. Shortcuts another app already owns are
+/// reported once in a single notice (not at every start); the functions
+/// remain available in the tray menu.
+fn register_shortcuts(app: &AppHandle) {
+    let shortcuts = [
+        (capture_shortcut(), "2", "Bereich aufnehmen"),
+        (full_screen_shortcut(), "1", "Ganzen Bildschirm aufnehmen"),
+        (picker_shortcut(), "Leertaste", "Baustein einfügen"),
+    ];
+    let mut taken = Vec::new();
+    for (shortcut, key, action) in shortcuts {
+        if let Err(e) = app.global_shortcut().register(shortcut) {
+            log::warn!("shortcut for {action} not available: {e}");
+            taken.push(format!("{SHORTCUT_PREFIX}{key} ({action})"));
+        }
+    }
+
+    let mut settings = snippets::load_settings(app);
+    let new: Vec<&String> = taken
+        .iter()
+        .filter(|t| !settings.taken_shortcuts.contains(t))
+        .collect();
+    if !new.is_empty() {
+        let list = new
+            .iter()
+            .map(|t| format!("• {t}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        notice::warning(
             app,
-            "Tastenkürzel nicht verfügbar",
+            "Tastenkürzel belegt",
             &format!(
-                "Das Kürzel für „{action}“ ist bereits belegt ({e}). Die Funktion geht weiterhin über das Menüleisten-Symbol."
+                "Diese Tastenkürzel verwendet schon ein anderes Programm:\n\n{list}\n\n\
+                 Die Funktionen gehen weiterhin über das {}.\n\n\
+                 Dieser Hinweis erscheint nur einmal.",
+                notice::TRAY_PLACE
             ),
         );
     }
+    settings.taken_shortcuts = taken;
+    let _ = snippets::save_settings(app, &settings);
+}
+
+/// Windows hides new tray icons behind the ^ arrow; at the first start,
+/// say where Pasta is (macOS shows it in the menu bar).
+fn welcome(app: &AppHandle) {
+    let mut settings = snippets::load_settings(app);
+    if settings.welcome_shown {
+        return;
+    }
+    #[cfg(not(target_os = "macos"))]
+    notice::info(
+        app,
+        "Pasta läuft",
+        "Pasta findest du unten rechts in der Taskleiste – Windows zeigt neue Symbole oft erst nach einem Klick auf den Pfeil ^ neben der Uhr.\n\n\
+         Tipp: Das Symbol lässt sich mit der Maus aus diesem Bereich direkt in die Taskleiste ziehen, dann bleibt es sichtbar.\n\n\
+         Bereich aufnehmen: Strg+Umschalt+2 · Baustein einfügen: Strg+Umschalt+Leertaste",
+    );
+    settings.welcome_shown = true;
+    let _ = snippets::save_settings(app, &settings);
 }
 
 /// Serves images from the [`store::ImageStore`] to the webviews.
@@ -330,13 +384,8 @@ pub fn run() {
             build_tray(app.handle())?;
             #[cfg(target_os = "macos")]
             build_app_menu(app.handle())?;
-            register_shortcut(app.handle(), capture_shortcut(), "Bereich aufnehmen");
-            register_shortcut(
-                app.handle(),
-                full_screen_shortcut(),
-                "Ganzen Bildschirm aufnehmen",
-            );
-            register_shortcut(app.handle(), picker_shortcut(), "Baustein einfügen");
+            welcome(app.handle());
+            register_shortcuts(app.handle());
             picker::create_hidden(app.handle());
             expander::start(app.handle());
             if !notice::screen_capture_allowed() {
