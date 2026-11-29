@@ -295,10 +295,11 @@ pub fn import_files(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, S
         let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
         // Check before copying: a broken file would be skipped on load.
         espanso::parse(&text, "").map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut name = stem(&path);
+        let base = import_name(&path);
+        let mut name = base.clone();
         let mut n = 2;
         while dir.join(file_name(&name)).exists() {
-            name = format!("{} {n}", stem(&path));
+            name = format!("{base} {n}");
             n += 1;
         }
         fs::write(dir.join(file_name(&name)), text).map_err(|e| e.to_string())?;
@@ -307,6 +308,19 @@ pub fn import_files(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, S
     let _ = app.emit(CHANGED_EVENT, ());
     let _ = app.emit(IMPORTED_EVENT, ());
     Ok(names)
+}
+
+/// Folder name for an imported file. espanso packages (e.g. from the
+/// espanso-mega-pack) all call their file `package.yml`; then the name of
+/// the package folder is used ("greek-letters-improved").
+fn import_name(path: &Path) -> String {
+    let name = stem(path);
+    if name == "package"
+        && let Some(parent) = path.parent().and_then(|p| p.file_name())
+    {
+        return parent.to_string_lossy().into_owned();
+    }
+    name
 }
 
 /// Shows Pasta's match folder in Finder / Explorer.
@@ -439,6 +453,7 @@ fn migrate_old_settings(app: &AppHandle, dir: &Path) {
                     extra: Map::new(),
                     folder: String::new(),
                     unsupported: String::new(),
+                    aliases: vec![],
                 }
             })
             .collect();
@@ -508,5 +523,14 @@ mod tests {
         assert_eq!(file_name("Mails/Eltern"), "Mails-Eltern.yml");
         assert_eq!(file_name("_intern"), "intern.yml");
         assert_eq!(file_name("  "), "Ordner.yml");
+    }
+
+    #[test]
+    fn package_names() {
+        assert_eq!(
+            import_name(Path::new("/x/greek-letters-improved/package.yml")),
+            "greek-letters-improved"
+        );
+        assert_eq!(import_name(Path::new("/x/Mails.yml")), "Mails");
     }
 }

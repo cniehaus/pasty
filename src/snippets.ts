@@ -24,6 +24,7 @@ import {
   localDay,
   newId,
   render as renderSnippet,
+  allTriggers,
   saveLibrary,
   setFieldOptions,
   showSettings,
@@ -116,11 +117,12 @@ function visibleSnippets(): Snippet[] {
 
 /** Problem with the trigger, or "" when fine. */
 function triggerProblem(snippet: Snippet): string {
-  const trigger = snippet.trigger.trim().toLowerCase();
+  // Case matters, as in espanso: ":A:" (Α) and ":a:" (α) are different.
+  const trigger = snippet.trigger.trim();
   if (!trigger) return "";
   if (/\s/.test(trigger)) return "Das Kürzel darf keine Leerzeichen enthalten.";
   const other = [...library.snippets, ...shared.snippets].find(
-    (s) => s.id !== snippet.id && s.trigger.trim().toLowerCase() === trigger,
+    (s) => s.id !== snippet.id && allTriggers(s).includes(trigger),
   );
   return other ? `Das Kürzel hat schon „${snippetLabel(other)}“.` : "";
 }
@@ -281,6 +283,11 @@ function renderList() {
     if (s.trigger.trim()) {
       badge.className = "badge";
       badge.textContent = s.trigger.trim();
+      const more = s.aliases?.length ?? 0;
+      if (more) {
+        badge.textContent += ` +${more}`;
+        badge.title = allTriggers(s).join("  ");
+      }
     }
     const excerpt = document.createElement("span");
     excerpt.className = "excerpt";
@@ -508,13 +515,14 @@ function updateDerived(s: Snippet) {
   }
 
   const problem = triggerProblem(s);
+  const aliases = s.aliases?.length ? ` Weitere Kürzel (aus der Datei): ${s.aliases.join("  ")}` : "";
   const hint = $("trigger-hint");
   hint.classList.toggle("error", !!problem);
   hint.textContent =
     problem ||
     `Das Kürzel irgendwo tippen – Pasta ersetzt es durch den Baustein.${
       library.settings.shortcuts.picker ? ` Oder ${formatShortcut(library.settings.shortcuts.picker)} drücken und suchen.` : ""
-    }`;
+    }${aliases}`;
 
   const textIssue = isShared(s) ? "" : textProblem(s);
   $("text-problem").hidden = !textIssue;

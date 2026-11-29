@@ -60,6 +60,10 @@ pub struct Snippet {
     /// Why Pasta can't use this snippet; empty = fine.
     #[serde(default)]
     pub unsupported: String,
+    /// Further triggers of the match (espanso `triggers` after the first);
+    /// they work too. Only read: the list stays in `extra` for writing.
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 /// A match file: the matches plus other top-level keys (global_vars,
@@ -111,14 +115,30 @@ fn from_match(m: Value, id: &str, folder: &str) -> Snippet {
             extra: Map::new(),
             folder: folder.into(),
             unsupported: "Eintrag ist kein Baustein.".into(),
+            aliases: vec![],
         };
     };
 
     let str_of = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
-    let trigger = match map.get("trigger") {
-        Some(t) => str_of(Some(t)),
-        None => str_of(map.get("triggers").and_then(|t| t.get(0))),
+    let triggers: Vec<String> = match map.get("trigger") {
+        Some(t) => vec![str_of(Some(t))],
+        None => map
+            .get("triggers")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
+    let trigger = triggers.first().cloned().unwrap_or_default();
+    let aliases = triggers
+        .into_iter()
+        .skip(1)
+        .filter(|t| !t.trim().is_empty())
+        .collect();
     let title = str_of(map.get("label"));
     let all_vars: Vec<Value> = map
         .get("vars")
@@ -159,6 +179,7 @@ fn from_match(m: Value, id: &str, folder: &str) -> Snippet {
         extra: map,
         folder: folder.into(),
         unsupported,
+        aliases,
     }
 }
 
@@ -375,5 +396,31 @@ matches:
         let (again, _) = parse(&written, "x").unwrap();
         assert_eq!(again[0].form_fields, s.form_fields);
         assert_eq!(again[0].text, s.text);
+    }
+
+    #[test]
+    fn several_triggers() {
+        // From espanso-mega-pack/greek-letters-improved/package.yml.
+        let yaml = r#"
+matches:
+  - triggers: [":Alpha:", ":A:"]
+    replace: "Α"
+
+  - triggers: [":phi:", ":p:"]
+    replace: "𝜙"
+"#;
+        let (snippets, _) = parse(yaml, "x").unwrap();
+        assert_eq!(snippets.len(), 2);
+        assert_eq!(snippets[0].trigger, ":Alpha:");
+        assert_eq!(snippets[0].aliases, vec![":A:".to_string()]);
+        assert_eq!(snippets[1].text, "𝜙");
+        assert!(snippets[0].unsupported.is_empty());
+
+        // Writing keeps the list (not a second `trigger` key).
+        let written = write(&snippets, &Map::new()).unwrap();
+        assert!(!written.contains("trigger:"));
+        let (again, _) = parse(&written, "x").unwrap();
+        assert_eq!(again[0].trigger, ":Alpha:");
+        assert_eq!(again[0].aliases, vec![":A:".to_string()]);
     }
 }

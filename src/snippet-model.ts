@@ -36,6 +36,13 @@ export interface Snippet {
   folder: string;
   /** Why Pasta can't use it; empty = fine. */
   unsupported: string;
+  /** Further triggers (espanso `triggers` after the first); read-only. */
+  aliases?: string[];
+}
+
+/** All triggers of a snippet: the main one and its aliases. */
+export function allTriggers(s: Pick<Snippet, "trigger" | "aliases">): string[] {
+  return [s.trigger, ...(s.aliases ?? [])].map((t) => t.trim()).filter(Boolean);
 }
 
 /** One entry of espanso's `form_fields`, as stored in the file. */

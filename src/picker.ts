@@ -7,6 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { askFields } from "./fields-dialog";
 import {
   type Snippet,
+  allTriggers,
   choiceVars,
   inputFields,
   loadLibrary,
@@ -55,7 +56,7 @@ async function load() {
     .sort((a, b) => b.uses - a.uses || snippetLabel(a.snippet).localeCompare(snippetLabel(b.snippet), "de"));
   filter();
   // The expander (Rust) watches for these triggers.
-  const triggers = choices.map((c) => c.snippet.trigger.trim()).filter(Boolean);
+  const triggers = choices.flatMap((c) => allTriggers(c.snippet));
   await invoke("set_triggers", { triggers, enabled: library.settings.expandEnabled });
 }
 
@@ -64,7 +65,7 @@ async function load() {
  * fields if needed (showing this window), then pastes the snippet.
  */
 async function expand(trigger: string, separator: string | null) {
-  const c = choices.find((x) => x.snippet.trigger.trim() === trigger);
+  const c = choices.find((x) => allTriggers(x.snippet).includes(trigger));
   if (!c) return;
   const { text: template, vars } = c.snippet;
   busy = true;
@@ -100,7 +101,7 @@ function filter() {
   } else {
     const score = (c: Choice) => {
       const s = c.snippet;
-      if (s.trigger.toLowerCase().includes(q)) return 3;
+      if (allTriggers(s).some((t) => t.toLowerCase().includes(q))) return 3;
       if (snippetLabel(s).toLowerCase().includes(q)) return 2;
       if (s.text.toLowerCase().includes(q) || c.folder.toLowerCase().includes(q)) return 1;
       return 0;

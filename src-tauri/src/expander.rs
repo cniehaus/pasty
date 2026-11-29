@@ -330,8 +330,10 @@ mod platform {
             )
         };
         let text = String::from_utf16_lossy(&buffer[..(length as usize).min(buffer.len())]);
-        // Control characters (e.g. from function keys) end the word.
-        if text.is_empty() || text.chars().any(char::is_control) {
+        // A dead key (^, ´, ` on German keyboards) gives no text; macOS
+        // reports the composed character with the next key ("^" after
+        // Space, "ê" after e). So it doesn't end the word.
+        if text.chars().any(char::is_control) {
             Key::Reset
         } else {
             Key::Text(text)
@@ -343,7 +345,10 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use std::{ptr::null, sync::OnceLock};
+    use std::{
+        ptr::null,
+        sync::{Mutex, OnceLock},
+    };
 
     use tauri::AppHandle;
     use windows_sys::Win32::{
@@ -366,6 +371,10 @@ mod platform {
     use super::{Key, on_key};
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
+    /// Accent of a dead key (^, `, ´) waiting for the next key. Pasta
+    /// doesn't let Windows combine it (that would disturb typing), so it
+    /// keeps track itself: Space after a dead key gives the accent.
+    static DEAD_KEY: Mutex<Option<String>> = Mutex::new(None);
 
     pub fn listen(app: AppHandle) {
         let _ = APP.set(app);
@@ -461,11 +470,23 @@ mod platform {
                 layout,
             )
         };
-        if n <= 0 {
-            // No character (Shift alone, F-keys …) or a dead key: no change.
+        if n < 0 {
+            // Dead key: the buffer holds its accent.
+            *DEAD_KEY.lock().unwrap() = Some(String::from_utf16_lossy(&buffer[..1]));
+            return Key::Text(String::new());
+        }
+        if n == 0 {
+            // No character (Shift alone, F-keys …): no change.
             return Key::Text(String::new());
         }
         let text = String::from_utf16_lossy(&buffer[..n as usize]);
+        if let Some(accent) = DEAD_KEY.lock().unwrap().take() {
+            // Space after a dead key types the accent itself. Other keys
+            // give an accented letter (ê), counted as the plain letter.
+            if text == " " {
+                return Key::Text(accent);
+            }
+        }
         if text.chars().any(char::is_control) {
             Key::Reset
         } else {
@@ -550,5 +571,15 @@ mod tests {
         let mut m = matcher(&["@@x"]);
         typed(&mut m, &"ä".repeat(200));
         assert!(typed(&mut m, "@@x").is_some());
+    }
+
+    #[test]
+    fn dead_key_does_not_reset() {
+        // ";e^" on a German keyboard: ^ is a dead key (no text), the
+        // following Space delivers "^".
+        let mut m = matcher(&[";e^"]);
+        typed(&mut m, ";e");
+        assert_eq!(m.feed(Key::Text(String::new())), None);
+        assert!(m.feed(Key::Text("^".into())).is_some());
     }
 }
