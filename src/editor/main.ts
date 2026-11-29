@@ -178,6 +178,10 @@ function setTool(next: Tool) {
   finishEditing();
   if (tool === "crop" && next !== "crop") endCrop();
   const previous = tool;
+  // The panel shows the selection's settings; a different tool should show
+  // its own, so the selection ends (except for "select" or the same kind).
+  const sel = selected();
+  if (doc && sel && next !== "select" && sel.kind !== next) doc.selectedId = null;
   tool = next;
   stageEl.className = `tool-${tool}`;
   if (canvas) canvas.tool = tool;
