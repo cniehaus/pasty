@@ -10,6 +10,7 @@ import { History } from "./history";
 import { askFields } from "../fields-dialog";
 import { formatShortcut } from "../shortcut-format";
 import {
+  type EspansoField,
   type Snippet,
   type Var,
   BUILTIN_STAMPS,
@@ -112,7 +113,15 @@ const SIZE_LABELS: Partial<Record<Kind, string>> = {
 };
 
 /** A stamp on offer; `folder` and `key` are for the statistics. */
-type StampChoice = { title: string; text: string; vars: Var[]; trigger?: string; folder: string; key: string };
+type StampChoice = {
+  title: string;
+  text: string;
+  vars: Var[];
+  trigger?: string;
+  formFields?: Record<string, EspansoField> | null;
+  folder: string;
+  key: string;
+};
 const builtinChoices: StampChoice[] = BUILTIN_STAMPS.map((b) => ({ ...b, folder: "Stempel", key: `Stempel/${b.title}` }));
 /** What the stamp tool offers: built-in stamps, then snippets by folder. */
 let stampGroups: { title: string; choices: readonly StampChoice[] }[] = [{ title: "", choices: builtinChoices }];
@@ -1032,7 +1041,11 @@ function currentStampChoice(): StampChoice | undefined {
 
 /** Places a stamp; input fields and choices are asked for first. */
 async function placeStamp(p: Point) {
-  const values = await askFields(style.stampText, style.stampVars, "Stempeln");
+  const choice = currentStampChoice();
+  const values = await askFields(
+    { text: style.stampText, vars: style.stampVars, formFields: choice?.formFields, memory: choice?.key },
+    "Stempeln",
+  );
   if (values === null) return;
   const { text, vars } = resolveForStamp(style.stampText, style.stampVars, values);
   const { color, size } = style;
@@ -1052,7 +1065,6 @@ async function placeStamp(p: Point) {
       time,
     },
   ]);
-  const choice = currentStampChoice();
   if (choice) recordUse(choice.key, snippetLabel(choice), choice.folder, renderSnippet(text, vars, time).length);
 }
 
@@ -1063,7 +1075,7 @@ async function placeStamp(p: Point) {
 async function chooseStamp(choice: StampChoice) {
   const sel = selected();
   if (sel?.kind === "stamp" && (inputFields(choice.text).length > 0 || choiceVars(choice.text, choice.vars).length > 0)) {
-    const values = await askFields(choice.text, choice.vars);
+    const values = await askFields({ ...choice, memory: choice.key });
     if (values === null) return;
     style = { ...style, stampText: choice.text, stampVars: choice.vars };
     const { text, vars } = resolveForStamp(choice.text, choice.vars, values);

@@ -332,4 +332,48 @@ matches:
         assert!(snippets[0].unsupported.is_empty());
         assert!(!snippets[1].unsupported.is_empty());
     }
+
+    #[test]
+    fn field_options_survive() {
+        // Shorthand form with form_fields (espanso docs style).
+        let yaml = r#"
+matches:
+  - trigger: "@@anrede"
+    form: "[[Anrede]] [[Name]],\n[[Extras]]"
+    form_fields:
+      Anrede:
+        type: choice
+        values: [Hallo, Guten Tag]
+        default: Guten Tag
+      Extras:
+        type: list
+        values: |
+          Pommes
+          Salat
+"#;
+        let (snippets, _) = parse(yaml, "x").unwrap();
+        let s = &snippets[0];
+        assert_eq!(s.text, "[[Anrede]] [[Name]],\n[[Extras]]");
+        let fields = s.form_fields.as_ref().unwrap();
+        assert_eq!(fields["Anrede"]["type"], json!("choice"));
+
+        // Written in the verbose form: options go to params.fields …
+        let written = write(&snippets, &Map::new()).unwrap();
+        let file: MatchFile = serde_yaml::from_str(&written).unwrap();
+        let form = &file.matches[0]["vars"][0];
+        assert_eq!(form["type"], json!("form"));
+        assert_eq!(
+            form["params"]["fields"]["Anrede"]["default"],
+            json!("Guten Tag")
+        );
+        assert_eq!(
+            file.matches[0]["replace"],
+            json!("{{form1.Anrede}} {{form1.Name}},\n{{form1.Extras}}")
+        );
+
+        // … and come back unchanged.
+        let (again, _) = parse(&written, "x").unwrap();
+        assert_eq!(again[0].form_fields, s.form_fields);
+        assert_eq!(again[0].text, s.text);
+    }
 }

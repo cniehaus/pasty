@@ -29,12 +29,74 @@ export interface Snippet {
   trigger: string;
   text: string;
   vars: Var[];
-  formFields: unknown;
+  /** espanso `form_fields`: options per input field (see FieldOptions). */
+  formFields: Record<string, EspansoField> | null;
   extra: Record<string, unknown>;
   /** Folder id for own snippets, folder (file) name for shared ones. */
   folder: string;
   /** Why Pasta can't use it; empty = fine. */
   unsupported: string;
+}
+
+/** One entry of espanso's `form_fields`, as stored in the file. */
+export interface EspansoField {
+  type?: string;
+  default?: string;
+  multiline?: boolean;
+  /** List of strings, or one string with a value per line. */
+  values?: string[] | string;
+  separator?: string;
+  [other: string]: unknown;
+}
+
+/** Kinds of input fields; all are espanso field types. */
+export type FieldKind = "text" | "multiline" | "choice" | "list";
+
+/** Options of an input field, ready to use. */
+export interface FieldOptions {
+  kind: FieldKind;
+  default: string;
+  values: string[];
+  /** Joins the ticked values of a "list" field. */
+  separator: string;
+}
+
+export const FIELD_KINDS: readonly { kind: FieldKind; title: string }[] = [
+  { kind: "text", title: "Text" },
+  { kind: "multiline", title: "Mehrzeilig" },
+  { kind: "choice", title: "Auswahl" },
+  { kind: "list", title: "Mehrfachauswahl" },
+];
+
+/** Options of input field `name` (espanso defaults if none are set). */
+export function fieldOptions(s: Pick<Snippet, "formFields">, name: string): FieldOptions {
+  const f = s.formFields?.[name] ?? {};
+  const raw = f.values ?? [];
+  const values = (Array.isArray(raw) ? raw.map(String) : String(raw).split("\n")).map((v) => v.trim()).filter(Boolean);
+  const kind: FieldKind =
+    f.type === "choice" ? "choice" : f.type === "list" ? "list" : f.multiline ? "multiline" : "text";
+  return { kind, default: f.default != null ? String(f.default) : "", values, separator: f.separator ?? ", " };
+}
+
+/**
+ * Stores the options of field `name` in espanso's shape, keeping keys Pasta
+ * doesn't edit. Plain text fields without default take no entry.
+ */
+export function setFieldOptions(s: Pick<Snippet, "formFields">, name: string, options: FieldOptions) {
+  const { type: _t, default: _d, multiline: _m, values: _v, separator, ...other } = s.formFields?.[name] ?? {};
+  const entry: EspansoField = { ...other };
+  // The separator only applies to "list" fields.
+  if (options.kind === "list" && separator !== undefined) entry.separator = separator;
+  if (options.kind === "choice" || options.kind === "list") {
+    entry.type = options.kind;
+    entry.values = options.values;
+  }
+  if (options.kind === "multiline") entry.multiline = true;
+  if (options.default && options.kind !== "list") entry.default = options.default;
+  const fields = { ...(s.formFields ?? {}) };
+  if (Object.keys(entry).length > 0) fields[name] = entry;
+  else delete fields[name];
+  s.formFields = Object.keys(fields).length > 0 ? fields : null;
 }
 
 export interface Settings {

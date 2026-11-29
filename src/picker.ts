@@ -74,7 +74,7 @@ async function expand(trigger: string, separator: string | null) {
       search.value = trigger;
       filter();
       await invoke("present_picker");
-      const asked = await askFields(template, vars, "Einfügen");
+      const asked = await askFields({ ...c.snippet, memory: c.key }, "Einfügen");
       if (asked === null) {
         // Cancelled: put the trigger back where it was.
         await invoke("insert_text", { text: trigger + (separator ?? "") });
@@ -179,7 +179,7 @@ async function insert() {
   if (!c || busy) return;
   busy = true;
   try {
-    const values = await askFields(c.snippet.text, c.snippet.vars, "Einfügen");
+    const values = await askFields({ ...c.snippet, memory: c.key }, "Einfügen");
     if (values === null) {
       search.focus();
       return;

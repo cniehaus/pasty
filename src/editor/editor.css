@@ -482,64 +482,6 @@ kbd {
   overflow: hidden;
 }
 
-/* Input fields of a snippet ({Name} …), asked for before stamping */
-.fields-dialog {
-  min-width: 320px;
-  padding: 18px 20px;
-  border: 1px solid var(--panel-line);
-  border-radius: 12px;
-  background: var(--panel);
-  color: var(--text);
-}
-
-.fields-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.35);
-}
-
-.fields-dialog form {
-  display: grid;
-  gap: 10px;
-}
-
-.fields-dialog h3 {
-  margin: 0 0 4px;
-  font-size: 14px;
-}
-
-.fields-dialog label {
-  display: grid;
-  gap: 4px;
-  color: var(--muted);
-}
-
-.fields-dialog input {
-  padding: 6px 8px;
-  border: 1px solid var(--panel-line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-}
-
-.fields-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.fields-actions button {
-  padding: 5px 12px;
-  border: 1px solid var(--panel-line);
-  border-radius: 6px;
-}
-
-.fields-actions .primary {
-  border-color: transparent;
-  background: var(--accent);
-  color: #ffffff;
-}
-
 .choice-heading {
   margin-top: 6px;
   color: var(--muted);

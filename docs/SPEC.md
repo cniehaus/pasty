@@ -136,6 +136,7 @@ Bausteine werden im **Format von espanso** gespeichert (https://espanso.org/docs
 | Text mit `{{variable}}` | `replace` + `vars` |
 | Eingabefeld `[[Name]]` | Formular-Variable `form1`, im Text `{{form1.Name}}`; `form:`-Kurzform wird gelesen |
 | Ordner | Datei |
+| Feldart: Text, Mehrzeilig, Auswahl, Mehrfachauswahl (mit Vorgabe/Werten) | `form_fields` bzw. `params.fields` des Formulars: `multiline`, `type: choice`, `type: list`, `default`, `values` |
 
 - **Variablen:** Pasta bietet Datumsvariablen an (`{{datum}}`, `{{uhrzeit}}`, `{{datum_lang}}`, `{{wochentag}}`, `{{jahr}}`, `{{morgen}}`; Definitionen in `src/snippet-model.ts`) und wertet außerdem `echo`, `random` und `choice` (wird abgefragt) aus. Datumsformate wie bei espanso (strftime, `offset`, `locale`).
 - **Nicht unterstützt** (angezeigt, aber nicht verwendbar): `shell` und `script` – Pasta führt aus Sicherheitsgründen keine Programme aus –, außerdem `regex`, `image_path`, `html`, `markdown`. Unbekannte Schlüssel eines Eintrags (z. B. `word`, `propagate_case`) bleiben beim Speichern erhalten, Kommentare in übernommenen Dateien nicht.

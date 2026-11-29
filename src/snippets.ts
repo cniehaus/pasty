@@ -10,11 +10,14 @@ import {
   type Library,
   type SharedSnippets,
   type Snippet,
+  type FieldKind,
   type Var,
+  FIELD_KINDS,
   PRESET_VARS,
   TRIGGER_PREFIX,
   VALID_NAME,
   getSettings,
+  fieldOptions,
   inputFields,
   loadLibrary,
   loadSharedSnippets,
@@ -22,6 +25,7 @@ import {
   newId,
   render as renderSnippet,
   saveLibrary,
+  setFieldOptions,
   showSettings,
   snippetLabel,
   syncPresetVars,
@@ -407,7 +411,76 @@ function renderEditor() {
   }
   folder.disabled = readonly;
   $("delete-snippet").hidden = readonly;
+  renderFieldOptions(s);
   updateDerived(s);
+}
+
+/** Field names the option rows were built for (rebuilt when they change). */
+let fieldRowsFor = "";
+
+/**
+ * One row per input field: kind (espanso form_fields type), default and,
+ * for choices, the values (one per line).
+ */
+function renderFieldOptions(s: Snippet) {
+  const names = inputFields(s.text);
+  fieldRowsFor = `${s.id}:${names.join("\u0000")}`;
+  $("field-options").hidden = names.length === 0;
+  const rows = $("field-rows");
+  rows.replaceChildren();
+  const readonly = isShared(s);
+
+  for (const name of names) {
+    const o = fieldOptions(s, name);
+    const row = document.createElement("div");
+    row.className = "field-row";
+
+    const label = document.createElement("span");
+    label.className = "field-name";
+    label.textContent = name.replace(/_/g, " ");
+    label.title = `[[${name}]]`;
+
+    const kind = document.createElement("select");
+    kind.setAttribute("aria-label", `Art von ${name}`);
+    for (const k of FIELD_KINDS) kind.append(new Option(k.title, k.kind, false, k.kind === o.kind));
+
+    const fallback = document.createElement("input");
+    fallback.placeholder = o.kind === "choice" ? "Vorauswahl (sonst die erste)" : "Vorgabe (optional)";
+    fallback.value = o.default;
+    fallback.hidden = o.kind === "list";
+    fallback.setAttribute("aria-label", `Vorgabe für ${name}`);
+
+    const values = document.createElement("textarea");
+    values.rows = Math.max(2, o.values.length);
+    values.placeholder = "Werte, einer pro Zeile";
+    values.value = o.values.join("\n");
+    values.hidden = o.kind !== "choice" && o.kind !== "list";
+    values.setAttribute("aria-label", `Werte für ${name}`);
+
+    for (const el of [kind, fallback, values]) {
+      (el as HTMLInputElement).disabled = readonly;
+    }
+
+    const store = () => {
+      setFieldOptions(s, name, {
+        kind: kind.value as FieldKind,
+        default: fallback.value,
+        values: values.value.split("\n").map((v) => v.trim()).filter(Boolean),
+        separator: o.separator,
+      });
+      scheduleSave();
+      updateDerived(s);
+    };
+    kind.addEventListener("change", () => {
+      store();
+      renderFieldOptions(s);
+    });
+    fallback.addEventListener("input", store);
+    values.addEventListener("input", store);
+
+    row.append(label, kind, fallback, values);
+    rows.append(row);
+  }
 }
 
 /** Parts that follow the text: count, preview, checks. */
@@ -458,6 +531,8 @@ function editSelected(change: Partial<Snippet>) {
   renderList();
   if ("folder" in change) renderSidebar();
   if ("text" in change) renderPlaceholders(s);
+  // New or renamed [[fields]]: rebuild their option rows.
+  if ("text" in change && fieldRowsFor !== `${s.id}:${inputFields(s.text).join("\u0000")}`) renderFieldOptions(s);
 }
 
 /** Variable cards: presets, input field, and the snippet's own variables. */

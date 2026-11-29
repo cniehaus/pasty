@@ -756,3 +756,57 @@ select:disabled {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* Options of the input fields ([[Name]]) below the text */
+.field-options {
+  display: grid;
+  gap: 8px;
+}
+
+#field-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.8fr) 150px 1fr;
+  gap: 6px 10px;
+  align-items: start;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.field-row .field-name {
+  padding-top: 7px;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field-row select,
+.field-row input,
+.field-row textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  outline: none;
+  font: inherit;
+  line-height: 1.4;
+}
+
+.field-row textarea {
+  grid-column: 2 / -1;
+  flex: none;
+  resize: vertical;
+}
+
+.field-row :focus {
+  border-color: var(--accent);
+}
