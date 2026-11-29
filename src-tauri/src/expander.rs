@@ -191,6 +191,10 @@ fn on_key(app: &AppHandle, key: Key) {
 /// them, and whether expansion is switched on.
 #[tauri::command]
 pub fn set_triggers(app: AppHandle, triggers: Vec<String>, enabled: bool) {
+    // Sync commands run on the main thread: a good moment to re-read the
+    // keyboard layout (it may have been switched).
+    #[cfg(target_os = "macos")]
+    platform::dead_keys::refresh();
     let state = app.state::<ExpanderState>();
     state.matcher.lock().unwrap().set_triggers(triggers);
     state.enabled.store(enabled, Ordering::Relaxed);
@@ -200,7 +204,13 @@ pub fn set_triggers(app: AppHandle, triggers: Vec<String>, enabled: bool) {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use std::{ffi::c_void, ptr::NonNull, sync::OnceLock, thread, time::Duration};
+    use std::{
+        ffi::c_void,
+        ptr::NonNull,
+        sync::{Mutex, OnceLock},
+        thread,
+        time::Duration,
+    };
 
     use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes};
     use objc2_core_graphics::{
@@ -330,13 +340,144 @@ mod platform {
             )
         };
         let text = String::from_utf16_lossy(&buffer[..(length as usize).min(buffer.len())]);
-        // A dead key (^, ´, ` on German keyboards) gives no text; macOS
-        // reports the composed character with the next key ("^" after
-        // Space, "ê" after e). So it doesn't end the word.
         if text.chars().any(char::is_control) {
-            Key::Reset
-        } else {
-            Key::Text(text)
+            return Key::Reset;
+        }
+        // A dead key (^, ´, ` on German keyboards) gives no text, and the
+        // next key only its own character: the app composes "ê" or "^"
+        // itself. So Pasta remembers the accent: Space after it gives the
+        // accent; a letter after it counts as that letter.
+        if text.is_empty() {
+            let modifiers = carbon_modifiers(flags);
+            *DEAD_PENDING.lock().unwrap() = dead_keys::accent(code as u16, modifiers);
+            return Key::Text(String::new());
+        }
+        if let Some(accent) = DEAD_PENDING.lock().unwrap().take()
+            && text == " "
+        {
+            return Key::Text(accent);
+        }
+        Key::Text(text)
+    }
+
+    /// Accent of a dead key waiting for the next key.
+    static DEAD_PENDING: Mutex<Option<String>> = Mutex::new(None);
+
+    /// Shift and Option as Carbon modifier bits (shifted by 8), as
+    /// UCKeyTranslate expects them.
+    fn carbon_modifiers(flags: CGEventFlags) -> u8 {
+        let mut m = 0;
+        if flags.contains(CGEventFlags::MaskShift) {
+            m |= 0x02;
+        }
+        if flags.contains(CGEventFlags::MaskAlternate) {
+            m |= 0x08;
+        }
+        m
+    }
+
+    /// Which keys of the current keyboard layout are dead keys, and their
+    /// accent. Built on the main thread (the input source functions must
+    /// run there) and read by the listener thread.
+    pub mod dead_keys {
+        use std::{collections::HashMap, ffi::c_void, sync::Mutex};
+
+        static TABLE: Mutex<Option<HashMap<(u16, u8), String>>> = Mutex::new(None);
+
+        const KEY_ACTION_DOWN: u16 = 0;
+        const NO_DEAD_KEYS: u32 = 1;
+        const MODIFIERS: [u8; 4] = [0x00, 0x02, 0x08, 0x0A];
+
+        #[link(name = "Carbon", kind = "framework")]
+        unsafe extern "C" {
+            fn TISCopyCurrentKeyboardLayoutInputSource() -> *mut c_void;
+            fn TISGetInputSourceProperty(source: *mut c_void, key: *const c_void) -> *const c_void;
+            static kTISPropertyUnicodeKeyLayoutData: *const c_void;
+            fn LMGetKbdType() -> u8;
+            #[allow(clippy::too_many_arguments)]
+            fn UCKeyTranslate(
+                layout: *const c_void,
+                key_code: u16,
+                key_action: u16,
+                modifier_key_state: u32,
+                keyboard_type: u32,
+                options: u32,
+                dead_key_state: *mut u32,
+                max_length: usize,
+                actual_length: *mut usize,
+                chars: *mut u16,
+            ) -> i32;
+        }
+
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
+            fn CFRelease(cf: *const c_void);
+        }
+
+        /// Re-reads the dead keys of the current layout. Main thread only.
+        pub fn refresh() {
+            let table = unsafe { read_layout() };
+            if let Some(t) = &table {
+                log::info!("expander: {} dead key(s) in the keyboard layout", t.len());
+            }
+            *TABLE.lock().unwrap() = table;
+        }
+
+        pub fn accent(code: u16, modifiers: u8) -> Option<String> {
+            TABLE
+                .lock()
+                .unwrap()
+                .as_ref()?
+                .get(&(code, modifiers))
+                .cloned()
+        }
+
+        unsafe fn read_layout() -> Option<HashMap<(u16, u8), String>> {
+            unsafe {
+                let source = TISCopyCurrentKeyboardLayoutInputSource();
+                if source.is_null() {
+                    return None;
+                }
+                let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+                let mut table = HashMap::new();
+                if !data.is_null() {
+                    let layout = CFDataGetBytePtr(data) as *const c_void;
+                    let keyboard = u32::from(LMGetKbdType());
+                    for code in 0..128u16 {
+                        for modifiers in MODIFIERS {
+                            let translate = |options: u32, state: &mut u32| {
+                                let mut chars = [0u16; 4];
+                                let mut length = 0usize;
+                                UCKeyTranslate(
+                                    layout,
+                                    code,
+                                    KEY_ACTION_DOWN,
+                                    u32::from(modifiers),
+                                    keyboard,
+                                    options,
+                                    state,
+                                    chars.len(),
+                                    &mut length,
+                                    chars.as_mut_ptr(),
+                                );
+                                String::from_utf16_lossy(&chars[..length.min(chars.len())])
+                            };
+                            // A dead key gives no text but leaves a state.
+                            let mut state = 0;
+                            let text = translate(0, &mut state);
+                            if text.is_empty() && state != 0 {
+                                let accent = translate(NO_DEAD_KEYS, &mut 0);
+                                if !accent.is_empty() {
+                                    table.insert((code, modifiers), accent);
+                                }
+                            }
+                        }
+                    }
+                }
+                CFRelease(source);
+                Some(table)
+            }
         }
     }
 }
