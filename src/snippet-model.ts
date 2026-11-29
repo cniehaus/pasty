@@ -40,6 +40,24 @@ export interface Snippet {
   aliases?: string[];
 }
 
+/** What the expander needs per trigger (espanso word options). */
+export interface TriggerSpec {
+  trigger: string;
+  leftWord: boolean;
+  rightWord: boolean;
+}
+
+/**
+ * Triggers with espanso's word options: `word: true` = whole words only;
+ * `left_word` / `right_word` = only the start / end must be a boundary.
+ */
+export function triggerSpecs(s: Pick<Snippet, "trigger" | "aliases" | "extra">): TriggerSpec[] {
+  const word = s.extra?.word === true;
+  const leftWord = word || s.extra?.left_word === true;
+  const rightWord = word || s.extra?.right_word === true;
+  return allTriggers(s).map((trigger) => ({ trigger, leftWord, rightWord }));
+}
+
 /** All triggers of a snippet: the main one and its aliases. */
 export function allTriggers(s: Pick<Snippet, "trigger" | "aliases">): string[] {
   return [s.trigger, ...(s.aliases ?? [])].map((t) => t.trim()).filter(Boolean);

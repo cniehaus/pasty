@@ -418,6 +418,11 @@ function renderEditor() {
   }
   folder.disabled = readonly;
   $("delete-snippet").hidden = readonly;
+  // espanso "word: true" (left_word/right_word from files are kept as is).
+  const wholeWord = $<HTMLInputElement>("whole-word");
+  wholeWord.checked = s.extra.word === true;
+  wholeWord.disabled = readonly;
+  wholeWord.indeterminate = !wholeWord.checked && (s.extra.left_word === true || s.extra.right_word === true);
   renderFieldOptions(s);
   updateDerived(s);
 }
@@ -716,6 +721,12 @@ async function init() {
     } else {
       editSelected({ trigger: input.value });
     }
+  });
+  $<HTMLInputElement>("whole-word").addEventListener("change", (e) => {
+    const s = findSnippet(selectedId);
+    if (!s || isShared(s)) return;
+    const { word: _, ...rest } = s.extra;
+    editSelected({ extra: (e.target as HTMLInputElement).checked ? { ...rest, word: true } : rest });
   });
   $<HTMLTextAreaElement>("text").addEventListener("input", (e) => editSelected({ text: (e.target as HTMLTextAreaElement).value }));
   $<HTMLSelectElement>("folder").addEventListener("change", (e) => editSelected({ folder: (e.target as HTMLSelectElement).value }));

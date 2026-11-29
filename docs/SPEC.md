@@ -135,11 +135,12 @@ Bausteine werden im **Format von espanso** gespeichert (https://espanso.org/docs
 | Kürzel (Vorschlag `@@` davor) | `trigger` (bzw. erster Eintrag von `triggers`) |
 | Text mit `{{variable}}` | `replace` + `vars` |
 | Eingabefeld `[[Name]]` | Formular-Variable `form1`, im Text `{{form1.Name}}`; `form:`-Kurzform wird gelesen |
+| „Nur als ganzes Wort ersetzen“ | `word: true` (`left_word` / `right_word` werden ebenfalls beachtet) |
 | Ordner | Datei |
 | Feldart: Text, Mehrzeilig, Auswahl, Mehrfachauswahl (mit Vorgabe/Werten) | `form_fields` bzw. `params.fields` des Formulars: `multiline`, `type: choice`, `type: list`, `default`, `values` |
 
 - **Variablen:** Pasta bietet Datumsvariablen an (`{{datum}}`, `{{uhrzeit}}`, `{{datum_lang}}`, `{{wochentag}}`, `{{jahr}}`, `{{morgen}}`; Definitionen in `src/snippet-model.ts`) und wertet außerdem `echo`, `random` und `choice` (wird abgefragt) aus. Datumsformate wie bei espanso (strftime, `offset`, `locale`).
-- **Nicht unterstützt** (angezeigt, aber nicht verwendbar): `shell` und `script` – Pasta führt aus Sicherheitsgründen keine Programme aus –, außerdem `regex`, `image_path`, `html`, `markdown`. Unbekannte Schlüssel eines Eintrags (z. B. `word`, `propagate_case`) bleiben beim Speichern erhalten, Kommentare in übernommenen Dateien nicht.
+- **Nicht unterstützt** (angezeigt, aber nicht verwendbar): `shell` und `script` – Pasta führt aus Sicherheitsgründen keine Programme aus –, außerdem `regex`, `image_path`, `html`, `markdown`. Unbekannte Schlüssel eines Eintrags (z. B. `propagate_case`) bleiben beim Speichern erhalten, Kommentare in übernommenen Dateien nicht.
 - **Gemeinsame Bausteine:** Pasta liest alle `.yml`-Dateien eines wählbaren Ordners (z. B. NAS; Dateien mit `_` am Anfang nicht, wie bei espanso). Nur lesbar, als eigene kopierbar. Die letzte erfolgreich gelesene Fassung gilt, wenn der Ordner nicht erreichbar ist. Eigene Dateien lassen sich per Knopf in den gemeinsamen Ordner kopieren, espanso-Dateien als Ordner übernehmen.
 - **Einfügen (Auswahlfenster):** ⌘⇧Leertaste bzw. Strg+Umschalt+Leertaste (auch Tray-Menü „Baustein einfügen …“) öffnet ein Suchfenster über dem aktiven Programm; meistgenutzte Bausteine zuerst. ↩ fragt Eingabefelder ab und fügt den Text über die Zwischenablage ein (⌘V/Strg+V simuliert), danach wird die vorherige Zwischenablage (Text oder Bild) wiederhergestellt. macOS braucht dafür die Freigabe „Bedienungshilfen“; ohne sie bleibt der Text in der Zwischenablage. Code: `picker.rs`, `paste.rs`, `src/picker.ts`.
 - **Stempel:** kann jeden unterstützten Baustein stempeln; Eingabefelder und Auswahlen werden beim Setzen abgefragt, Datumsvariablen mit dem Zeitpunkt des Setzens ausgewertet.

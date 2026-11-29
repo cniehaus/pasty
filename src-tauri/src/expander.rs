@@ -24,7 +24,7 @@ use std::{
     time::Duration,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Typed characters kept for matching.
@@ -56,25 +56,41 @@ pub enum Key {
     Reset,
 }
 
+/// A trigger and espanso's word options for it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerSpec {
+    pub trigger: String,
+    /// Only after a space, punctuation or the start (`word`, `left_word`).
+    #[serde(default)]
+    pub left_word: bool,
+    /// Only when a space or punctuation follows (`word`, `right_word`); that
+    /// character is typed again after the text.
+    #[serde(default)]
+    pub right_word: bool,
+}
+
 /// Finds triggers at the end of what was typed.
 #[derive(Debug, Default)]
 pub struct Matcher {
     buffer: String,
-    triggers: Vec<String>,
-    /// Complete trigger that is also the start of a longer one.
+    triggers: Vec<TriggerSpec>,
+    /// Complete trigger waiting for a separator: it is the start of a
+    /// longer one, or must end at a word boundary.
     pending: Option<String>,
 }
 
+/// Characters that end a word (like espanso's default word separators).
 fn is_separator(c: char) -> bool {
     c.is_whitespace() || (c.is_ascii_punctuation() && c != '@' && c != '_')
 }
 
 impl Matcher {
-    pub fn set_triggers(&mut self, mut triggers: Vec<String>) {
-        triggers.retain(|t| !t.trim().is_empty());
+    pub fn set_triggers(&mut self, mut triggers: Vec<TriggerSpec>) {
+        triggers.retain(|t| !t.trigger.trim().is_empty());
         // Longest first, so "@@mfg2" wins over "@@mfg".
-        triggers.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
-        triggers.dedup();
+        triggers.sort_by_key(|t| std::cmp::Reverse(t.trigger.chars().count()));
+        triggers.dedup_by(|a, b| a.trigger == b.trigger);
         self.triggers = triggers;
         self.reset();
     }
@@ -107,6 +123,13 @@ impl Matcher {
         }
     }
 
+    /// Whether the text before the trigger at the end of the buffer is a
+    /// word boundary (separator or start of what was typed).
+    fn starts_word(&self, trigger: &str) -> bool {
+        let before = &self.buffer[..self.buffer.len() - trigger.len()];
+        before.chars().next_back().is_none_or(is_separator)
+    }
+
     fn feed_char(&mut self, c: char) -> Option<Hit> {
         if let Some(trigger) = self.pending.take()
             && is_separator(c)
@@ -123,22 +146,25 @@ impl Matcher {
             let cut = self.buffer.char_indices().nth(1).map_or(0, |(i, _)| i);
             self.buffer.drain(..cut);
         }
-        let trigger = self
+        let spec = self
             .triggers
             .iter()
-            .find(|t| self.buffer.ends_with(t.as_str()))?
+            .find(|t| {
+                self.buffer.ends_with(t.trigger.as_str())
+                    && (!t.left_word || self.starts_word(&t.trigger))
+            })?
             .clone();
         let longer = self
             .triggers
             .iter()
-            .any(|t| t.len() > trigger.len() && t.starts_with(&trigger));
-        if longer {
-            self.pending = Some(trigger);
+            .any(|t| t.trigger.len() > spec.trigger.len() && t.trigger.starts_with(&spec.trigger));
+        if longer || spec.right_word {
+            self.pending = Some(spec.trigger);
             None
         } else {
             self.buffer.clear();
             Some(Hit {
-                trigger,
+                trigger: spec.trigger,
                 separator: None,
             })
         }
@@ -190,7 +216,7 @@ fn on_key(app: &AppHandle, key: Key) {
 /// The picker page sends the triggers of all usable snippets after loading
 /// them, and whether expansion is switched on.
 #[tauri::command]
-pub fn set_triggers(app: AppHandle, triggers: Vec<String>, enabled: bool) {
+pub fn set_triggers(app: AppHandle, triggers: Vec<TriggerSpec>, enabled: bool) {
     // Sync commands run on the main thread: a good moment to re-read the
     // keyboard layout (it may have been switched).
     #[cfg(target_os = "macos")]
@@ -647,7 +673,26 @@ mod tests {
 
     fn matcher(triggers: &[&str]) -> Matcher {
         let mut m = Matcher::default();
-        m.set_triggers(triggers.iter().map(|t| t.to_string()).collect());
+        m.set_triggers(
+            triggers
+                .iter()
+                .map(|t| TriggerSpec {
+                    trigger: t.to_string(),
+                    left_word: false,
+                    right_word: false,
+                })
+                .collect(),
+        );
+        m
+    }
+
+    fn word_matcher(trigger: &str, left_word: bool, right_word: bool) -> Matcher {
+        let mut m = Matcher::default();
+        m.set_triggers(vec![TriggerSpec {
+            trigger: trigger.into(),
+            left_word,
+            right_word,
+        }]);
         m
     }
 
@@ -722,5 +767,35 @@ mod tests {
         typed(&mut m, ";e");
         assert_eq!(m.feed(Key::Text(String::new())), None);
         assert!(m.feed(Key::Text("^".into())).is_some());
+    }
+
+    #[test]
+    fn whole_words_only() {
+        // word: true, like espanso's "alh" → "although".
+        let mut m = word_matcher("alh", true, true);
+        assert_eq!(typed(&mut m, "Walhalla "), None);
+        assert_eq!(typed(&mut m, "x alh"), None);
+        assert_eq!(
+            typed(&mut m, " "),
+            Some(Hit {
+                trigger: "alh".into(),
+                separator: Some(" ".into())
+            })
+        );
+        // At the very start and before punctuation.
+        let mut m = word_matcher("alh", true, true);
+        assert!(typed(&mut m, "alh,").is_some());
+    }
+
+    #[test]
+    fn left_and_right_word() {
+        // left_word: not inside a word, but fires right away.
+        let mut m = word_matcher("ing", true, false);
+        assert_eq!(typed(&mut m, "sing"), None);
+        assert!(typed(&mut m, " ing").is_some());
+        // right_word: anywhere, but only when the word ends.
+        let mut m = word_matcher("ing", false, true);
+        assert_eq!(typed(&mut m, "sing"), None);
+        assert!(typed(&mut m, ".").is_some());
     }
 }

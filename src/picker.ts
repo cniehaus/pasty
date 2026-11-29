@@ -8,6 +8,7 @@ import { askFields } from "./fields-dialog";
 import {
   type Snippet,
   allTriggers,
+  triggerSpecs,
   choiceVars,
   inputFields,
   loadLibrary,
@@ -56,7 +57,7 @@ async function load() {
     .sort((a, b) => b.uses - a.uses || snippetLabel(a.snippet).localeCompare(snippetLabel(b.snippet), "de"));
   filter();
   // The expander (Rust) watches for these triggers.
-  const triggers = choices.flatMap((c) => allTriggers(c.snippet));
+  const triggers = choices.flatMap((c) => triggerSpecs(c.snippet));
   await invoke("set_triggers", { triggers, enabled: library.settings.expandEnabled });
 }
 
