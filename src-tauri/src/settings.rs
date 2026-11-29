@@ -136,7 +136,9 @@ pub fn show(app: &AppHandle) {
     }
 }
 
+// Async on purpose: creating a window in a synchronous command deadlocks
+// on Windows (Tauri runs those on the main thread).
 #[tauri::command]
-pub fn show_settings(app: AppHandle) {
+pub async fn show_settings(app: AppHandle) {
     show(&app);
 }

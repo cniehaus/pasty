@@ -84,8 +84,10 @@ pub fn open_help() {
     open_url(HELP_URL);
 }
 
+// Async on purpose: creating a window in a synchronous command deadlocks
+// on Windows (Tauri runs those on the main thread).
 #[tauri::command]
-pub fn show_about(app: AppHandle) {
+pub async fn show_about(app: AppHandle) {
     about(&app);
 }
 

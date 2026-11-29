@@ -81,8 +81,10 @@ fn present(app: &AppHandle) {
 }
 
 /// Shows the picker for asking input fields; see [`present`].
+// Async on purpose: creating a window in a synchronous command deadlocks
+// on Windows (Tauri runs those on the main thread).
 #[tauri::command]
-pub fn present_picker(app: AppHandle) {
+pub async fn present_picker(app: AppHandle) {
     present(&app);
 }
 

@@ -336,6 +336,10 @@ pub fn run() {
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
+                // Local time in the log (the default is UTC).
+                .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
+                // Harmless: names of elevated processes can't be read.
+                .level_for("xcap::platform::impl_window", log::LevelFilter::Off)
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
