@@ -58,13 +58,14 @@ Stand: 29.11.2026 (Version 0.1.14)
 
 ## Vertretungsplan-Mails
 
-- [ ] Untis-Text erkennen und als lesbare Übersicht pro Lehrkraft einfügen
-      (Prototyp des Parsers funktioniert, auch mit Text aus bereits
-      verschickten Mails)
-  - [ ] Kopie **direkt aus Untis** prüfen (Tabs? HTML-Tabelle?)
-  - [ ] Bedeutung des Sternchens (`*GRS`) klären
-  - [ ] Druckt die Sekretärin die Mail? (dann eine Seite pro Lehrkraft)
-  - [ ] Felder „zur Zeit in Raum …“ und Notiz pro Lehrkraft abfragen
+- [x] Untis-Tabelle (Kopie mit Tabulatoren) erkennen und als Übersicht pro Lehrkraft einfügen:
+      Suchfenster → „Vertretungsübersicht einfügen“ (Tag abfragen; Vertretung, Tausch mit
+      freien Stunden, Entfall gesammelt, andere Arten mit Namen, Doppelstunden zusammengefasst) – `untis.rs`
+- [ ] Bedeutung des Sternchens (`*VM`) klären (wird bisher unverändert angezeigt)
+- [ ] Eine Mail an alle oder pro Lehrkraft einzeln? (bisher: eine Übersicht mit Abschnitten)
+- [ ] Druckt die Sekretärin die Mail? (dann eine Seite pro Lehrkraft)
+- [ ] Felder „zur Zeit in Raum …“ und Notiz pro Lehrkraft abfragen
+- [ ] Ggf. Lehrerkürzel → Namen (aus einer Liste im gemeinsamen Ordner)
 
 ## Tests und Verteilung
 

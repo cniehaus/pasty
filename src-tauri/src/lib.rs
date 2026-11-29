@@ -21,6 +21,7 @@ mod shortcuts;
 mod snippets;
 mod stats;
 mod store;
+mod untis;
 mod window_list;
 
 use std::borrow::Cow;
@@ -310,6 +311,7 @@ pub fn run() {
             history::history_pin,
             history::history_delete,
             history::history_clear,
+            untis::untis_overview,
             snippets::get_library,
             snippets::save_library,
             snippets::shared_snippets,
