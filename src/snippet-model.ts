@@ -162,7 +162,61 @@ export const PRESET_VARS: readonly { title: string; example: string; var: Var }[
   { title: "Wochentag", example: "Samstag", var: dateVar("wochentag", "%A") },
   { title: "Jahr", example: "2026", var: dateVar("jahr", "%Y") },
   { title: "Datum morgen", example: "29.11.2026", var: dateVar("morgen", "%d.%m.%Y", { offset: 86400 }) },
+  { title: "Zwischenablage", example: "was gerade kopiert ist", var: { name: "clipboard", type: "clipboard" } },
 ];
+
+// ------------------------------------------------------------- profile ---
+
+/**
+ * Profile fields offered in the settings. Stored as espanso global_vars
+ * (`type: echo`) in pasta-profil.yml; usable in every snippet, also in
+ * shared ones, e.g. {{name}}. Other global vars in that file are kept.
+ */
+export const PROFILE_FIELDS: readonly { name: string; title: string; example: string }[] = [
+  { name: "name", title: "Name", example: "Maria Muster" },
+  { name: "vorname", title: "Vorname", example: "Maria" },
+  { name: "nachname", title: "Nachname", example: "Muster" },
+  { name: "anrede", title: "Anrede", example: "Frau" },
+  { name: "funktion", title: "Funktion", example: "Schulleitung" },
+  { name: "kuerzel", title: "Kürzel", example: "MU" },
+  { name: "email", title: "E-Mail", example: "m.muster@schule.de" },
+  { name: "telefon", title: "Telefon", example: "04402 1234-0" },
+  { name: "schule", title: "Schule", example: "Muster-Gymnasium" },
+];
+
+/** Profile variables and other global ones, used when a snippet has no own definition. */
+let globalVars: Var[] = [];
+
+export function setGlobalVars(vars: Var[]) {
+  globalVars = vars;
+}
+
+export function getGlobalVars(): readonly Var[] {
+  return globalVars;
+}
+
+/** Value of a profile variable (echo), or "". */
+export function profileValue(vars: readonly Var[], name: string): string {
+  const v = vars.find((x) => x.name === name);
+  return v?.type === "echo" ? String(v.params?.echo ?? "") : "";
+}
+
+export const loadProfile = () => invoke<Var[]>("get_profile");
+export const saveProfile = (vars: Var[]) => invoke("save_profile", { vars });
+
+/** Loads the profile into the global variables. */
+export async function useProfile() {
+  setGlobalVars(await loadProfile());
+}
+
+// ----------------------------------------------------------- clipboard ---
+
+/** Clipboard text for {{clipboard}}; read with refreshClipboard() before use. */
+let clipboardText: string | null = null;
+
+export async function refreshClipboard() {
+  clipboardText = await invoke<string>("clipboard_text");
+}
 
 const preset = (name: string) => PRESET_VARS.find((p) => p.var.name === name)?.var;
 
@@ -233,9 +287,14 @@ export function render(text: string, vars: readonly Var[], time = Date.now(), va
   return text
     .replace(FIELD_PATTERN, (match, raw: string) => values[raw.trim()] ?? match)
     .replace(VAR_PATTERN, (match, name: string) => {
-      const v = vars.find((x) => x.name === name);
+      const v = findVar(vars, name);
       return v ? (evaluate(v, time, values) ?? match) : match;
     });
+}
+
+/** The snippet's own definition, else a global one (profile). */
+function findVar(vars: readonly Var[], name: string): Var | undefined {
+  return vars.find((x) => x.name === name) ?? globalVars.find((x) => x.name === name);
 }
 
 /**
@@ -247,7 +306,7 @@ export function resolveForStamp(text: string, vars: readonly Var[], values: Reco
   const resolved = text
     .replace(FIELD_PATTERN, (match, raw: string) => values[raw.trim()] ?? match)
     .replace(VAR_PATTERN, (match, name: string) => {
-      const v = vars.find((x) => x.name === name);
+      const v = findVar(vars, name);
       if (!v || v.type === "date") return match;
       return evaluate(v, Date.now(), values) ?? match;
     });
@@ -270,8 +329,10 @@ function evaluate(v: Var, time: number, values: Record<string, string>): string 
     }
     case "choice":
       return values[v.name] ?? null;
+    case "clipboard":
+      return clipboardText;
     default:
-      // clipboard, global, shell, script …: not evaluated here.
+      // global, shell, script …: not evaluated here.
       return null;
   }
 }

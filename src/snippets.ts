@@ -14,8 +14,10 @@ import {
   type Var,
   FIELD_KINDS,
   PRESET_VARS,
+  PROFILE_FIELDS,
   TRIGGER_PREFIX,
   VALID_NAME,
+  getGlobalVars,
   getSettings,
   fieldOptions,
   inputFields,
@@ -23,6 +25,7 @@ import {
   loadSharedSnippets,
   localDay,
   newId,
+  profileValue,
   render as renderSnippet,
   allTriggers,
   saveLibrary,
@@ -30,6 +33,7 @@ import {
   showSettings,
   snippetLabel,
   syncPresetVars,
+  useProfile,
   usedVars,
 } from "./snippet-model";
 
@@ -133,7 +137,8 @@ function textProblem(snippet: Snippet): string {
   if (badFields.length) {
     return `Feldnamen nur aus Buchstaben, Ziffern und _ (statt Leerzeichen): ${badFields.map((f) => `[[${f}]]`).join(", ")}`;
   }
-  const unknown = usedVars(snippet.text).filter((name) => !snippet.vars.some((v) => v.name === name));
+  const known = [...snippet.vars, ...getGlobalVars()].map((v) => v.name);
+  const unknown = usedVars(snippet.text).filter((name) => !known.includes(name));
   return unknown.length ? `Unbekannte Variable: ${unknown.map((n) => `{{${n}}}`).join(", ")}` : "";
 }
 
@@ -572,6 +577,18 @@ function renderPlaceholders(s: Snippet | undefined) {
   card("Eingabefeld", "Wird beim Einfügen abgefragt, z. B. Name oder Thema", "[[Name]]", () =>
     insertAtCursor("[[Feldname]]", "Feldname"),
   );
+  // Profile (settings): the same on every snippet, filled per computer.
+  const profile = getGlobalVars();
+  for (const f of PROFILE_FIELDS) {
+    const value = profileValue(profile, f.name);
+    card(`Profil: ${f.title}`, value || "noch leer – in den Einstellungen eintragen", `{{${f.name}}}`, () =>
+      insertAtCursor(`{{${f.name}}}`),
+    );
+  }
+  const profileNames = PROFILE_FIELDS.map((f) => f.name);
+  for (const v of profile.filter((x) => !profileNames.includes(x.name))) {
+    card(`Profil: ${v.name}`, profileValue(profile, v.name), `{{${v.name}}}`, () => insertAtCursor(`{{${v.name}}}`));
+  }
   // Variables defined in the snippet itself (e.g. from espanso files).
   const presetNames = PRESET_VARS.map((p) => p.var.name);
   for (const v of s?.vars.filter((x: Var) => !presetNames.includes(x.name)) ?? []) {
@@ -657,6 +674,7 @@ async function reloadShared() {
 async function reloadSettings() {
   const before = library.settings.sharedFolder;
   library.settings = await getSettings();
+  await useProfile();
   if (library.settings.sharedFolder !== before) await reloadShared();
   else render();
 }
@@ -696,6 +714,7 @@ function render() {
 async function init() {
   library = await loadLibrary();
   library.settings.shortcuts = { ...SHORTCUT_DEFAULTS, ...library.settings.shortcuts };
+  await useProfile();
 
   $("add-folder").addEventListener("click", addFolder);
   $("add-snippet").addEventListener("click", addSnippet);

@@ -3,7 +3,7 @@
 Offene Punkte, grob nach Bereich sortiert. Erledigtes wird abgehakt und
 wandert bei Gelegenheit in die Roadmap der [SPEC](SPEC.md).
 
-Stand: 28.11.2026 (Version 0.1.5)
+Stand: 29.11.2026 (Version 0.1.14)
 
 ## Editor und Aufnahme
 
@@ -20,6 +20,9 @@ Stand: 28.11.2026 (Version 0.1.5)
 - [ ] Strichbreite als **Zahl** statt nur S/M/L
 - [x] **Textmarker** (multiplizierend, eigene Markerfarben)
 - [x] Größe **XL** für alle Werkzeuge
+- [x] **Stempel** (Datum/Uhrzeit, jeder Textbaustein, mit Eingabefeldern)
+- [x] Arbeitsfläche wächst mit, wenn etwas über den Bildrand ragt
+- [ ] Stempel optional mit dem **Zeitpunkt der Aufnahme** statt „jetzt“
 - [ ] **Texterkennung (OCR)**: Text im Bildschirmfoto markieren/kopieren, automatisch schwärzen – Bedarf klären
 - [ ] macOS: Während der Editor offen ist, Dock-Symbol und eigene Menüleiste
       (Über Pasta, Bearbeiten, Fenster) und Erreichbarkeit per ⌘-Tab
@@ -27,13 +30,30 @@ Stand: 28.11.2026 (Version 0.1.5)
 
 ## Textbausteine und Einfügen
 
-- [ ] **Textexpansion** `@@kürzel` systemweit – offen: sofort oder nach
-      Leerzeichen ersetzen, formatierte Bausteine, welche Platzhalter
-- [ ] **Einfüge-Palette** (Bausteine, gespeicherte Bilder, Verlauf) –
-      Rückmeldung zum Mockup steht aus
-- [ ] Baustein mit **`{Bildschirmfoto}`** (Text und beschriftetes Bild in einem Schritt)
-- [ ] **Clipboard-Verlauf**
-- [ ] **Gemeinsame Bausteine** vom Netzlaufwerk, Platzhalter aus Benutzerprofil
+- [x] **Textbausteine-Fenster** mit Ordnern, Kürzeln, Variablen, Eingabefeldern
+- [x] **espanso-Dateiformat** (austauschbar; Hub- und Mega-Pack-Pakete laufen)
+- [x] **Textexpansion** beim Tippen (sofort; mehrdeutige Kürzel und `word: true` nach Leer-/Satzzeichen)
+- [x] **Auswahlfenster** per Tastenkürzel (meistgenutzte zuerst)
+- [x] **Gemeinsame Bausteine** aus einem Ordner auf dem Netzlaufwerk
+- [x] **Statistik** (lokal, abschaltbar)
+- [x] Feldarten Text/Mehrzeilig/Auswahl/Mehrfachauswahl (espanso `form_fields`), letzte Eingabe als Vorschlag
+- [x] **Platzhalter aus einem Benutzerprofil** (`{{name}}`, `{{funktion}}`, `{{kuerzel}}` …) – espanso `global_vars` in `pasta-profil.yml`
+- [ ] espanso-Funktionen, die noch fehlen:
+  - [ ] `propagate_case` (`alh` → although, `Alh` → Although)
+  - [x] Variable `clipboard` (Inhalt der Zwischenablage einfügen)
+  - [ ] Cursorposition `$|$` nach dem Einfügen
+  - [ ] Unterordner im gemeinsamen Ordner (espanso liest sie mit)
+  - [ ] `global_vars` einer Datei
+  - [ ] `markdown` / `html` (formatierte Bausteine, z. B. Signatur mit Link) – ggf. mit Bild
+  - [ ] `image_path` (Bild als Baustein)
+- [ ] Felder wie bei Lazyboard, die espanso nicht kennt (als gekennzeichnete Pasta-Erweiterung):
+      Häkchen-Textstück, Datumsauswahl, Hinweis im Dialog, Formeln/Bedingungen
+- [ ] Baustein mit **Bildschirmfoto** (Text und beschriftetes Bild in einem Schritt)
+- [ ] **Clipboard-Verlauf** (Texte und Bilder, auch Screenshots aus Pasta) – Speicherung auf der Platte mit Ablaufdatum (Entscheidung 29.11.2026)
+  - [ ] Schritt 2: Verlauf im Hintergrund (Passwort-Manager überspringen, Pause, Programme ausschließen)
+  - [ ] Schritt 3: Reiter „Verlauf“ im Suchfenster, eigenes Tastenkürzel, Anheften
+  - [ ] Schritt 4: Eintrag als Baustein speichern, Bilder im Editor öffnen
+- [ ] Einfüge-Palette um gespeicherte Bilder und Verlauf erweitern
 
 ## Vertretungsplan-Mails
 
@@ -48,9 +68,11 @@ Stand: 28.11.2026 (Version 0.1.5)
 ## Tests und Verteilung
 
 - [ ] Rückmeldung vom Mac-Tester (Aufnahme ab 0.1.3)
+- [ ] Windows-Tester: Kürzel beim Tippen (AltGr-@, `;e^`), Suchfenster, Einfügen, freie Tastenkürzel
 - [ ] Windows: tritt „länger gedrückt halten zum Verschieben“ noch auf?
-- [ ] **Code-Signing** entscheiden: Apple-Developer-Account (99 $/Jahr)
-      würde „Dennoch öffnen“ und das erneute Erteilen der
-      Bildschirmaufnahme-Berechtigung nach jedem Update ersparen;
-      Windows-Zertifikat gegen die SmartScreen-Warnung
-- [ ] Optional: alte Git-Tags `v0.1.0`–`v0.1.2` löschen
+- [ ] **Code-Signing** entscheiden – wird dringender: Ohne Signatur verwirft
+      macOS nach jedem Update die Freigaben *Bildschirmaufnahme*,
+      *Bedienungshilfen* und *Eingabeüberwachung* (Apple-Developer-Account,
+      99 $/Jahr). Windows-Zertifikat gegen die SmartScreen-Warnung
+- [ ] Anleitung (Webseite) um Textbausteine, Kürzel und Freigaben ergänzen
+- [ ] Optional: alte Git-Tags `v0.1.0`–`v0.1.12` löschen (Releases sind schon weg)

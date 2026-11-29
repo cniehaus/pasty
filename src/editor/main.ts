@@ -19,6 +19,8 @@ import {
   loadLibrary,
   loadSharedSnippets,
   recordUse,
+  refreshClipboard,
+  useProfile,
   render as renderSnippet,
   resolveForStamp,
   showSettings,
@@ -1047,6 +1049,7 @@ async function placeStamp(p: Point) {
     "Stempeln",
   );
   if (values === null) return;
+  await refreshClipboard();
   const { text, vars } = resolveForStamp(style.stampText, style.stampVars, values);
   const { color, size } = style;
   const time = Date.now();
@@ -1078,6 +1081,7 @@ async function chooseStamp(choice: StampChoice) {
     const values = await askFields({ ...choice, memory: choice.key });
     if (values === null) return;
     style = { ...style, stampText: choice.text, stampVars: choice.vars };
+    await refreshClipboard();
     const { text, vars } = resolveForStamp(choice.text, choice.vars, values);
     update(sel.id, { stampText: text, stampVars: vars });
     return;
@@ -1087,7 +1091,7 @@ async function chooseStamp(choice: StampChoice) {
 
 /** Loads own and shared snippets and rebuilds the stamp list. */
 async function loadStampTemplates() {
-  const [library, shared] = await Promise.all([loadLibrary(), loadSharedSnippets()]);
+  const [library, shared] = await Promise.all([loadLibrary(), loadSharedSnippets(), useProfile()]);
   const capture = library.settings.shortcuts?.capture;
   $("#new-capture").title = capture ? `Neue Aufnahme (${formatShortcut(capture)})` : "Neue Aufnahme";
   const usable = (s: Snippet) => s.text.trim() && !s.unsupported;

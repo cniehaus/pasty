@@ -22,6 +22,11 @@ use crate::{
 };
 
 const MATCH_DIR: &str = "match";
+/// The user's profile as espanso `global_vars` ({{name}}, {{funktion}} …).
+/// espanso makes global variables of every loaded file available to all
+/// matches, so shared snippets can use them. Never copied to the shared
+/// folder, and other people's profiles there are not read.
+const PROFILE_FILE: &str = "pasta-profil.yml";
 const SHARED_CACHE_FILE: &str = "gemeinsame-bausteine.json";
 /// Sent after espanso files were imported (the snippets window reloads).
 const IMPORTED_EVENT: &str = "snippets-imported";
@@ -68,7 +73,7 @@ fn match_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
         .filter(|p| {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
             let yaml = p.extension().is_some_and(|e| e == "yml" || e == "yaml");
-            yaml && !name.starts_with('_') && p.is_file()
+            yaml && !name.starts_with('_') && name != PROFILE_FILE && p.is_file()
         })
         .collect();
     files.sort();
@@ -323,6 +328,41 @@ fn import_name(path: &Path) -> String {
     name
 }
 
+/// The profile variables (espanso `global_vars`, usually `type: echo`).
+#[tauri::command]
+pub fn get_profile(app: AppHandle) -> Result<Vec<Value>, String> {
+    let path = match_dir(&app)?.join(PROFILE_FILE);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Ok(Vec::new());
+    };
+    let (_, rest) = espanso::parse(&text, "")?;
+    Ok(rest
+        .get("global_vars")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn save_profile(app: AppHandle, vars: Vec<Value>) -> Result<(), String> {
+    let dir = match_dir(&app)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut rest = Map::new();
+    rest.insert("global_vars".into(), Value::Array(vars));
+    let yaml = espanso::write(&[], &rest)?;
+    fs::write(dir.join(PROFILE_FILE), yaml).map_err(|e| e.to_string())?;
+    let _ = app.emit(CHANGED_EVENT, ());
+    Ok(())
+}
+
+/// Text on the clipboard, for the `{{clipboard}}` variable.
+#[tauri::command]
+pub fn clipboard_text() -> String {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.get_text())
+        .unwrap_or_default()
+}
+
 /// Shows Pasta's match folder in Finder / Explorer.
 #[tauri::command]
 pub fn open_match_folder(app: AppHandle) -> Result<(), String> {
@@ -532,5 +572,23 @@ mod tests {
             "greek-letters-improved"
         );
         assert_eq!(import_name(Path::new("/x/Mails.yml")), "Mails");
+    }
+
+    #[test]
+    fn profile_is_not_a_folder() {
+        // match_files decides what is shown, saved over, deleted and copied
+        // to the shared folder; the profile must never be part of that.
+        let dir = std::env::temp_dir().join(format!("pasta-profile-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for name in [PROFILE_FILE, "Mails.yml", "_import.yml", "notes.txt"] {
+            fs::write(dir.join(name), "matches: []\n").unwrap();
+        }
+        let names: Vec<String> = match_files(&dir)
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, vec!["Mails.yml".to_string()]);
     }
 }

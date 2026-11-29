@@ -15,6 +15,21 @@
       <h2>Allgemein</h2>
 
       <section>
+        <h3>Profil</h3>
+        <p class="hint">
+          Diese Angaben stehen in allen Textbausteinen als Variablen zur Verfügung, z. B. <code>{{name}}</code> oder
+          <code>{{funktion}}</code> – auch in gemeinsamen Bausteinen vom Netzlaufwerk. Sie bleiben auf diesem Rechner
+          und werden nicht in den gemeinsamen Ordner kopiert.
+        </p>
+        <div class="profile" id="profile"></div>
+        <div class="add-profile">
+          <input id="new-profile-name" type="text" spellcheck="false" placeholder="Eigene Angabe, z. B. raum" aria-label="Name einer eigenen Angabe" />
+          <button id="add-profile" class="button">Hinzufügen</button>
+        </div>
+        <p class="hint error" id="profile-error" hidden></p>
+      </section>
+
+      <section>
         <h3>Tastenkürzel</h3>
         <p class="hint">Feld anklicken und das neue Tastenkürzel drücken (mit ⌘, Strg oder Alt). Esc bricht ab.</p>
         <div class="shortcuts" id="shortcuts"></div>

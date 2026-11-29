@@ -10,7 +10,18 @@ import {
   formatShortcut,
   shortcutFromEvent,
 } from "./shortcut-format";
-import { type Settings, getSettings, loadSharedSnippets, updateSettings } from "./snippet-model";
+import {
+  type Settings,
+  type Var,
+  PROFILE_FIELDS,
+  VALID_NAME,
+  getSettings,
+  loadProfile,
+  loadSharedSnippets,
+  profileValue,
+  saveProfile,
+  updateSettings,
+} from "./snippet-model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -26,6 +37,65 @@ async function save() {
 
 function showFilesStatus(message: string) {
   $("files-status").textContent = message;
+}
+
+// ------------------------------------------------------------- profile ---
+
+/** All global variables of the profile file (also ones Pasta doesn't offer). */
+let profile: Var[] = [];
+let profileTimer: number | undefined;
+
+/** Sets an echo variable; an empty value removes it. */
+function setProfileValue(name: string, value: string) {
+  const others = profile.filter((v) => v.name !== name);
+  profile = value ? [...others, { name, type: "echo", params: { echo: value } }] : others;
+  clearTimeout(profileTimer);
+  profileTimer = window.setTimeout(() => void saveProfile(profile), 400);
+}
+
+function renderProfile() {
+  const box = $("profile");
+  box.replaceChildren();
+  const fixed = PROFILE_FIELDS.map((f) => f.name);
+  const extra = profile.filter((v) => v.type === "echo" && !fixed.includes(v.name)).map((v) => v.name);
+  const rows = [
+    ...PROFILE_FIELDS.map((f) => ({ name: f.name, title: f.title, example: f.example })),
+    ...extra.map((name) => ({ name, title: name, example: "" })),
+  ];
+  for (const row of rows) {
+    const label = document.createElement("label");
+    label.textContent = row.title;
+    label.htmlFor = `profile-${row.name}`;
+    const input = document.createElement("input");
+    input.id = `profile-${row.name}`;
+    input.type = "text";
+    input.placeholder = row.example ? `z. B. ${row.example}` : "";
+    input.value = profileValue(profile, row.name);
+    input.addEventListener("input", () => setProfileValue(row.name, input.value.trim()));
+    const code = document.createElement("code");
+    code.textContent = `{{${row.name}}}`;
+    box.append(label, input, code);
+  }
+}
+
+function addProfileField() {
+  const input = $<HTMLInputElement>("new-profile-name");
+  const error = $("profile-error");
+  const name = input.value.trim();
+  const taken = [...PROFILE_FIELDS.map((f) => f.name), ...profile.map((v) => v.name)];
+  if (!VALID_NAME.test(name)) {
+    error.textContent = "Nur Buchstaben, Ziffern und _ – ohne Leerzeichen.";
+  } else if (taken.includes(name)) {
+    error.textContent = `{{${name}}} gibt es schon.`;
+  } else {
+    error.textContent = "";
+    // An empty value isn't stored, so start with a placeholder text.
+    setProfileValue(name, "–");
+    input.value = "";
+    renderProfile();
+    $<HTMLInputElement>(`profile-${name}`).select();
+  }
+  error.hidden = !error.textContent;
 }
 
 // ----------------------------------------------------------- shortcuts ---
@@ -164,6 +234,19 @@ async function copyToShared() {
 
 async function init() {
   settings = await getSettings();
+  profile = await loadProfile();
+  renderProfile();
+  $("add-profile").addEventListener("click", addProfileField);
+  $<HTMLInputElement>("new-profile-name").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") addProfileField();
+  });
+  window.addEventListener("blur", () => {
+    if (profileTimer !== undefined) {
+      clearTimeout(profileTimer);
+      profileTimer = undefined;
+      void saveProfile(profile);
+    }
+  });
   settings.shortcuts = { ...SHORTCUT_DEFAULTS, ...settings.shortcuts };
   renderShortcuts();
   $<HTMLInputElement>("shared-folder").value = settings.sharedFolder;

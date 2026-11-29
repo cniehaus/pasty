@@ -8,6 +8,8 @@ import { askFields } from "./fields-dialog";
 import {
   type Snippet,
   allTriggers,
+  refreshClipboard,
+  useProfile,
   triggerSpecs,
   choiceVars,
   inputFields,
@@ -41,6 +43,7 @@ async function load() {
     loadLibrary(),
     loadSharedSnippets(),
     invoke<{ key: string; count: number }[]>("get_stats", { since: null }),
+    useProfile(),
   ]);
   const uses = new Map(stats.map((s) => [s.key, s.count]));
   const folderName = (id: string) => library.folders.find((f) => f.id === id)?.name ?? "";
@@ -84,6 +87,8 @@ async function expand(trigger: string, separator: string | null) {
       }
       values = asked;
     }
+    // Before inserting: insert_text replaces the clipboard.
+    await refreshClipboard();
     const text = render(template, vars, Date.now(), values);
     await invoke("insert_text", { text: text + (separator ?? "") });
     recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length - trigger.length);
@@ -186,6 +191,7 @@ async function insert() {
       search.focus();
       return;
     }
+    await refreshClipboard();
     const text = render(c.snippet.text, c.snippet.vars, Date.now(), values);
     await invoke("insert_text", { text });
     // Typed: nothing (picked from a list); saved: the whole text.

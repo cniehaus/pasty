@@ -21,3 +21,37 @@ body {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+
+.profile {
+  display: grid;
+  grid-template-columns: 130px 1fr auto;
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.profile input,
+.add-profile input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  outline: none;
+}
+
+.profile input:focus,
+.add-profile input:focus {
+  border-color: var(--accent);
+}
+
+.profile code {
+  color: var(--muted);
+}
+
+.add-profile {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  max-width: 360px;
+}
