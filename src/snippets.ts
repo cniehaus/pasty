@@ -60,7 +60,15 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 let library: Library = {
   folders: [],
   snippets: [],
-  settings: { sharedFolder: "", statsEnabled: true, expandEnabled: true, shortcuts: { ...SHORTCUT_DEFAULTS } },
+  settings: {
+    sharedFolder: "",
+    statsEnabled: true,
+    expandEnabled: true,
+    shortcuts: { ...SHORTCUT_DEFAULTS },
+    historyEnabled: true,
+    historyDays: 7,
+    historyMax: 200,
+  },
 };
 let shared: SharedSnippets = { snippets: [], status: "", ok: true };
 let view: View = { kind: "all" };

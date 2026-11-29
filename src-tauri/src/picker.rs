@@ -45,8 +45,20 @@ fn builder(app: &AppHandle) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
 
 /// Opens the picker over the current app (or brings it to the front).
 pub fn show(app: &AppHandle) {
+    show_tab(app, "snippets");
+}
+
+/// Opens the picker on the clipboard history.
+pub fn show_history(app: &AppHandle) {
+    show_tab(app, "history");
+}
+
+fn show_tab(app: &AppHandle, tab: &str) {
     remember_target(app);
     present(app);
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.emit(SHOWN_EVENT, tab);
+    }
 }
 
 /// Shows the picker without changing the target app (for input fields of
@@ -57,7 +69,6 @@ fn present(app: &AppHandle) {
         let _ = window.show();
         crate::notice::bring_to_front(app);
         let _ = window.set_focus();
-        let _ = window.emit(SHOWN_EVENT, ());
         return;
     }
     match builder(app).build() {
@@ -101,12 +112,29 @@ pub async fn insert_text(app: AppHandle, text: String) -> Result<&'static str, S
     let outcome = tauri::async_runtime::spawn_blocking(move || paste::insert(&text, target))
         .await
         .map_err(|e| e.to_string())??;
+    report(&app, outcome)
+}
+
+/// Pastes a clipboard history entry into the app that was active before.
+#[tauri::command]
+pub async fn insert_history(app: AppHandle, id: u64) -> Result<&'static str, String> {
+    let content = crate::history::content(&app, id).ok_or("Eintrag nicht gefunden.")?;
+    hide(&app);
+    let target = app.state::<PickerState>().target.lock().unwrap().take();
+    let outcome =
+        tauri::async_runtime::spawn_blocking(move || paste::insert_content(content, target))
+            .await
+            .map_err(|e| e.to_string())??;
+    report(&app, outcome)
+}
+
+fn report(app: &AppHandle, outcome: Outcome) -> Result<&'static str, String> {
     match outcome {
         Outcome::Pasted => Ok("pasted"),
         Outcome::OnClipboard => {
             crate::notice::info(
-                &app,
-                "Baustein in der Zwischenablage",
+                app,
+                "In der Zwischenablage",
                 "Der Text liegt in der Zwischenablage – mit ⌘V einfügen.\n\nDamit Pasta ihn selbst einfügen kann, Pasta in den Systemeinstellungen unter „Datenschutz & Sicherheit → Bedienungshilfen“ erlauben.",
             );
             Ok("clipboard")

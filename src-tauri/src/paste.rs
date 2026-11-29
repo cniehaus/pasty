@@ -25,15 +25,54 @@ pub enum Outcome {
     OnClipboard,
 }
 
-/// Puts `text` into `target`: clipboard, activate, paste, restore. Blocks
+/// What to insert.
+pub enum Content {
+    Text(String),
+    /// RGBA pixels.
+    Image {
+        width: usize,
+        height: usize,
+        bytes: Vec<u8>,
+    },
+}
+
+/// Puts a snippet's text into `target`: clipboard, activate, paste, then
+/// the previous clipboard comes back. Not recorded in the history. Blocks
 /// for about a second; call it off the main thread.
 pub fn insert(text: &str, target: Option<Target>) -> Result<Outcome, String> {
+    crate::history::suppress(true);
+    let result = paste(Content::Text(text.to_string()), target, true);
+    // The restored clipboard must not count as a new copy either.
+    thread::sleep(Duration::from_millis(600));
+    crate::history::suppress(false);
+    result
+}
+
+/// Pastes a history entry; it stays on the clipboard (and moves to the
+/// top of the history), as one expects from a clipboard manager.
+pub fn insert_content(content: Content, target: Option<Target>) -> Result<Outcome, String> {
+    paste(content, target, false)
+}
+
+fn paste(content: Content, target: Option<Target>, restore: bool) -> Result<Outcome, String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    let previous = Saved::take(&mut clipboard);
-    clipboard.set_text(text).map_err(|e| e.to_string())?;
+    let previous = restore.then(|| Saved::take(&mut clipboard));
+    match content {
+        Content::Text(text) => clipboard.set_text(text),
+        Content::Image {
+            width,
+            height,
+            bytes,
+        } => clipboard.set_image(arboard::ImageData {
+            width,
+            height,
+            bytes: bytes.into(),
+        }),
+    }
+    .map_err(|e| e.to_string())?;
 
     if !can_send_keys(true) {
-        // Leave the text on the clipboard; the user pastes it.
+        // Leave it on the clipboard; the user pastes it.
         return Ok(Outcome::OnClipboard);
     }
     if let Some(target) = target {
@@ -41,8 +80,10 @@ pub fn insert(text: &str, target: Option<Target>) -> Result<Outcome, String> {
     }
     thread::sleep(ACTIVATE_DELAY);
     send_paste();
-    thread::sleep(RESTORE_DELAY);
-    previous.restore(&mut clipboard);
+    if let Some(previous) = previous {
+        thread::sleep(RESTORE_DELAY);
+        previous.restore(&mut clipboard);
+    }
     Ok(Outcome::Pasted)
 }
 

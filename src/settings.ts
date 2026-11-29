@@ -104,6 +104,7 @@ const SHORTCUT_TITLES: Record<ShortcutAction, string> = {
   capture: "Bereich aufnehmen",
   fullScreen: "Ganzen Bildschirm aufnehmen",
   picker: "Baustein einfügen",
+  history: "Zwischenablage-Verlauf",
 };
 /** Stops the recording that is in progress, if any. */
 let stopRecording: (() => void) | null = null;
@@ -230,6 +231,51 @@ async function copyToShared() {
   }
 }
 
+// ----------------------------------------------------- clipboard history ---
+
+function setupHistory() {
+  const enabled = $<HTMLInputElement>("history-enabled");
+  const days = $<HTMLInputElement>("history-days");
+  const max = $<HTMLInputElement>("history-max");
+  enabled.checked = settings.historyEnabled;
+  days.value = String(settings.historyDays);
+  max.value = String(settings.historyMax);
+  enabled.addEventListener("change", () => {
+    settings.historyEnabled = enabled.checked;
+    void save();
+  });
+  const number = (input: HTMLInputElement, min: number, maxValue: number, fallback: number) => {
+    const n = Math.round(Number(input.value));
+    const value = Number.isFinite(n) ? Math.min(maxValue, Math.max(min, n)) : fallback;
+    input.value = String(value);
+    return value;
+  };
+  days.addEventListener("change", () => {
+    settings.historyDays = number(days, 1, 365, 7);
+    void save();
+  });
+  max.addEventListener("change", () => {
+    settings.historyMax = number(max, 10, 2000, 200);
+    void save();
+  });
+  // Asks once more: the button turns into "Wirklich löschen?".
+  const clear = $<HTMLButtonElement>("history-clear");
+  clear.addEventListener("click", () => {
+    if (clear.dataset.confirm !== "true") {
+      clear.dataset.confirm = "true";
+      clear.textContent = "Wirklich löschen?";
+      window.setTimeout(() => {
+        clear.dataset.confirm = "";
+        clear.textContent = "Verlauf löschen";
+      }, 4000);
+      return;
+    }
+    clear.dataset.confirm = "";
+    clear.textContent = "Verlauf löschen";
+    void invoke("history_clear").then(() => ($("history-status").textContent = "Gelöscht (angeheftete Einträge bleiben)."));
+  });
+}
+
 // ---------------------------------------------------------------- init ---
 
 async function init() {
@@ -253,6 +299,7 @@ async function init() {
   $<HTMLButtonElement>("copy-to-shared").disabled = !settings.sharedFolder.trim();
   $<HTMLInputElement>("expand-enabled").checked = settings.expandEnabled;
   $<HTMLInputElement>("stats-enabled").checked = settings.statsEnabled;
+  setupHistory();
 
   $("pick-folder").addEventListener("click", () => void pickSharedFolder());
   $("reload-shared").addEventListener("click", () => void reloadShared());

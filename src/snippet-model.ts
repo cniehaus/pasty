@@ -131,6 +131,10 @@ export interface Settings {
   expandEnabled: boolean;
   /** Global shortcuts; changed only via `set_shortcut` (Rust). */
   shortcuts: Shortcuts;
+  /** Clipboard history (history.rs). */
+  historyEnabled: boolean;
+  historyDays: number;
+  historyMax: number;
 }
 
 export interface Library {

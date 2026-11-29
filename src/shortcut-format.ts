@@ -1,7 +1,7 @@
 // Global shortcuts as accelerator strings ("CmdOrCtrl+Shift+2"), shared
 // with Rust (shortcuts.rs): showing them and recording new ones.
 
-export type ShortcutAction = "capture" | "fullScreen" | "picker";
+export type ShortcutAction = "capture" | "fullScreen" | "picker" | "history";
 
 export type Shortcuts = Record<ShortcutAction, string>;
 
@@ -9,6 +9,7 @@ export const SHORTCUT_DEFAULTS: Shortcuts = {
   capture: "CmdOrCtrl+Shift+2",
   fullScreen: "CmdOrCtrl+Shift+1",
   picker: "CmdOrCtrl+Shift+Space",
+  history: "CmdOrCtrl+Shift+V",
 };
 
 const IS_MAC = navigator.userAgent.includes("Mac");

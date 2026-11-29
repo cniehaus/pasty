@@ -55,3 +55,20 @@ body {
   gap: 8px;
   max-width: 360px;
 }
+
+.history-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+.history-limits input {
+  width: 64px;
+  margin: 0 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  text-align: right;
+}

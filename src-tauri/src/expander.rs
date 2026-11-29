@@ -444,10 +444,15 @@ mod platform {
         /// Re-reads the dead keys of the current layout. Main thread only.
         pub fn refresh() {
             let table = unsafe { read_layout() };
-            if let Some(t) = &table {
+            let mut current = TABLE.lock().unwrap();
+            // Logged only when it changes (start, other layout), not at
+            // every reload of the snippets.
+            if table != *current
+                && let Some(t) = &table
+            {
                 log::info!("expander: {} dead key(s) in the keyboard layout", t.len());
             }
-            *TABLE.lock().unwrap() = table;
+            *current = table;
         }
 
         pub fn accent(code: u16, modifiers: u8) -> Option<String> {

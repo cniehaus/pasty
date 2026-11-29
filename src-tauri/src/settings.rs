@@ -32,6 +32,23 @@ pub struct Settings {
     pub welcome_shown: bool,
     #[serde(default)]
     pub shortcuts: crate::shortcuts::Shortcuts,
+    /// Keep a clipboard history (see history.rs).
+    #[serde(default = "yes")]
+    pub history_enabled: bool,
+    /// Entries older than this are deleted (pinned ones stay).
+    #[serde(default = "history_days")]
+    pub history_days: u32,
+    /// At most this many entries (pinned ones don't count).
+    #[serde(default = "history_max")]
+    pub history_max: u32,
+}
+
+fn history_days() -> u32 {
+    7
+}
+
+fn history_max() -> u32 {
+    200
 }
 
 fn yes() -> bool {
@@ -45,6 +62,9 @@ impl Default for Settings {
             stats_enabled: true,
             expand_enabled: true,
             taken_shortcuts: Vec::new(),
+            history_enabled: true,
+            history_days: history_days(),
+            history_max: history_max(),
             welcome_shown: false,
             shortcuts: Default::default(),
         }

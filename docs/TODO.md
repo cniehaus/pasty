@@ -50,8 +50,9 @@ Stand: 29.11.2026 (Version 0.1.14)
       Häkchen-Textstück, Datumsauswahl, Hinweis im Dialog, Formeln/Bedingungen
 - [ ] Baustein mit **Bildschirmfoto** (Text und beschriftetes Bild in einem Schritt)
 - [ ] **Clipboard-Verlauf** (Texte und Bilder, auch Screenshots aus Pasta) – Speicherung auf der Platte mit Ablaufdatum (Entscheidung 29.11.2026)
-  - [ ] Schritt 2: Verlauf im Hintergrund (Passwort-Manager überspringen, Pause, Programme ausschließen)
-  - [ ] Schritt 3: Reiter „Verlauf“ im Suchfenster, eigenes Tastenkürzel, Anheften
+  - [x] Schritt 2: Verlauf im Hintergrund (Passwort-Manager überspringen, abschaltbar, Dauer/Anzahl einstellbar)
+  - [ ] Einzelne Programme vom Verlauf ausschließen
+  - [x] Schritt 3: Reiter „Verlauf“ im Suchfenster, eigenes Tastenkürzel (⌘⇧V), Anheften, Löschen
   - [ ] Schritt 4: Eintrag als Baustein speichern, Bilder im Editor öffnen
 - [ ] Einfüge-Palette um gespeicherte Bilder und Verlauf erweitern
 

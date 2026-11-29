@@ -11,6 +11,7 @@ mod editor;
 mod espanso;
 mod expander;
 mod export;
+mod history;
 mod notice;
 mod overlay;
 mod paste;
@@ -77,10 +78,18 @@ fn serve_image(app: &AppHandle, path: &str) -> Response<Cow<'static, [u8]>> {
         // The page origin differs from pasta://; without CORS the editor
         // canvas becomes tainted and cannot be exported.
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-    let response = match app.state::<store::ImageStore>().get(path) {
+    // Images of the clipboard history live on disk, the rest in memory.
+    let png = if path.starts_with(history::IMAGE_PREFIX) {
+        history::image_bytes(app, path)
+    } else {
+        app.state::<store::ImageStore>()
+            .get(path)
+            .map(|p| p.to_vec())
+    };
+    let response = match png {
         Some(png) => builder
             .header(header::CONTENT_TYPE, "image/png")
-            .body(Cow::Owned(png.to_vec())),
+            .body(Cow::Owned(png)),
         None => builder
             .status(StatusCode::NOT_FOUND)
             .body(Cow::Borrowed(&[][..])),
@@ -164,6 +173,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     )?;
     let editor_item = MenuItem::with_id(app, "editor", "Editor öffnen", true, None::<&str>)?;
     let picker_item = shortcut_item(app, "picker", "Baustein einfügen …", Action::Picker)?;
+    let history_item = shortcut_item(app, "history", "Zwischenablage-Verlauf …", Action::History)?;
     let snippets_item = MenuItem::with_id(app, "snippets", "Textbausteine …", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Einstellungen …", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "about", "Über Pasta …", true, None::<&str>)?;
@@ -183,6 +193,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &editor_item,
             &separator,
             &picker_item,
+            &history_item,
             &snippets_item,
             &settings_item,
             &about,
@@ -219,6 +230,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "capture-10s" => overlay::start_after(app, 10),
             "editor" => editor::show(app),
             "picker" => picker::show(app),
+            "history" => picker::show_history(app),
             "snippets" => snippets::show(app),
             "settings" => settings::show(app),
             "about" => notice::about(app),
@@ -270,6 +282,7 @@ pub fn run() {
         .manage(picker::PickerState::default())
         .manage(expander::ExpanderState::default())
         .manage(shortcuts::ShortcutState::default())
+        .manage(history::HistoryState::default())
         .register_uri_scheme_protocol("pasta", |ctx, request| {
             serve_image(ctx.app_handle(), request.uri().path())
         })
@@ -292,6 +305,11 @@ pub fn run() {
             shortcuts::set_shortcut,
             shortcuts::pause_shortcuts,
             picker::insert_text,
+            picker::insert_history,
+            history::history_list,
+            history::history_pin,
+            history::history_delete,
+            history::history_clear,
             snippets::get_library,
             snippets::save_library,
             snippets::shared_snippets,
@@ -342,6 +360,7 @@ pub fn run() {
             shortcuts::register_at_start(app.handle());
             picker::create_hidden(app.handle());
             expander::start(app.handle());
+            history::start(app.handle());
             if !notice::screen_capture_allowed() {
                 notice::request_screen_capture(app.handle());
             }

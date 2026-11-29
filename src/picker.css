@@ -197,3 +197,65 @@ footer kbd {
   padding: 0;
   color: var(--accent);
 }
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.tabs button {
+  padding: 3px 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tabs button[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.preview-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.entry-actions {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.link.danger {
+  color: #c62828;
+}
+
+.item .thumb {
+  grid-row: span 2;
+  width: 40px;
+  height: 28px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.item.with-thumb {
+  grid-template-columns: auto 1fr auto;
+}
+
+.item .pinned {
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.preview-text img {
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}

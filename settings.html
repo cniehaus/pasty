@@ -36,6 +36,25 @@
         <p class="hint error" id="shortcut-error" hidden></p>
       </section>
 
+      <section>
+        <h3>Zwischenablage-Verlauf</h3>
+        <label class="check">
+          <input id="history-enabled" type="checkbox" />
+          Kopierte Texte und Bilder merken, um sie später wieder einzufügen
+        </label>
+        <div class="history-limits">
+          <label>Aufbewahren <input id="history-days" type="number" min="1" max="365" /> Tage,</label>
+          <label>höchstens <input id="history-max" type="number" min="10" max="2000" /> Einträge</label>
+        </div>
+        <p class="hint">
+          Der Verlauf liegt nur auf diesem Rechner. Ältere Einträge löscht Pasta automatisch, angeheftete bleiben. Inhalte
+          aus Passwort-Managern werden nicht gespeichert. Öffnen mit dem Tastenkürzel „Zwischenablage-Verlauf“ oder über das
+          Pasta-Symbol.
+        </p>
+        <div><button id="history-clear" class="button danger">Verlauf löschen</button></div>
+        <p class="hint" id="history-status"></p>
+      </section>
+
       <h2>Textbausteine</h2>
 
       <section>

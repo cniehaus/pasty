@@ -1,26 +1,32 @@
-// Picker window: search a snippet, Enter inserts it into the app that was
-// active before (see picker.rs / paste.rs). Most used snippets come first.
+// Picker window with two tabs:
+// - "Bausteine": search a snippet, Enter inserts it into the app that was
+//   active before (see picker.rs / paste.rs). Most used snippets come first.
+// - "Verlauf": the clipboard history (history.rs); Enter pastes an entry.
+// The page also inserts snippets for triggers typed anywhere ("expand").
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { askFields } from "./fields-dialog";
+import { storedImageUrl } from "./images";
 import {
   type Snippet,
   allTriggers,
-  refreshClipboard,
-  useProfile,
-  triggerSpecs,
   choiceVars,
   inputFields,
   loadLibrary,
   loadSharedSnippets,
   recordUse,
+  refreshClipboard,
   render,
   showSnippets,
   snippetLabel,
   statsKey,
+  triggerSpecs,
+  useProfile,
 } from "./snippet-model";
+
+type Tab = "snippets" | "history";
 
 interface Choice {
   snippet: Snippet;
@@ -29,14 +35,31 @@ interface Choice {
   uses: number;
 }
 
+/** A clipboard history entry (history.rs). */
+interface Entry {
+  id: number;
+  kind: "text" | "image";
+  text: string;
+  width: number;
+  height: number;
+  time: number;
+  pinned: boolean;
+}
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const search = $<HTMLInputElement>("search");
+const IS_MAC = navigator.userAgent.includes("Mac");
 
+let tab: Tab = "snippets";
 let choices: Choice[] = [];
-let visible: Choice[] = [];
+let entries: Entry[] = [];
+/** Shown items of the current tab. */
+let visible: (Choice | Entry)[] = [];
 let selected = 0;
 /** While the input fields dialog is open, losing focus must not close. */
 let busy = false;
+
+// ------------------------------------------------------------ snippets ---
 
 async function load() {
   const [library, shared, stats] = await Promise.all([
@@ -58,7 +81,7 @@ async function load() {
     .filter((c) => c.snippet.text.trim() && !c.snippet.unsupported)
     // Most used first, then by title.
     .sort((a, b) => b.uses - a.uses || snippetLabel(a.snippet).localeCompare(snippetLabel(b.snippet), "de"));
-  filter();
+  if (tab === "snippets") filter();
   // The expander (Rust) watches for these triggers.
   const triggers = choices.flatMap((c) => triggerSpecs(c.snippet));
   await invoke("set_triggers", { triggers, enabled: library.settings.expandEnabled });
@@ -76,6 +99,7 @@ async function expand(trigger: string, separator: string | null) {
   try {
     let values: Record<string, string> = {};
     if (inputFields(template).length > 0 || choiceVars(template, vars).length > 0) {
+      setTab("snippets");
       search.value = trigger;
       filter();
       await invoke("present_picker");
@@ -99,12 +123,82 @@ async function expand(trigger: string, separator: string | null) {
   }
 }
 
-/** Trigger matches first, then title, then text. */
+async function insertSnippet(c: Choice) {
+  const values = await askFields({ ...c.snippet, memory: c.key }, "Einfügen");
+  if (values === null) {
+    search.focus();
+    return;
+  }
+  await refreshClipboard();
+  const text = render(c.snippet.text, c.snippet.vars, Date.now(), values);
+  await invoke("insert_text", { text });
+  // Typed: nothing (picked from a list); saved: the whole text.
+  recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length);
+}
+
+// ------------------------------------------------------------- history ---
+
+async function loadHistory() {
+  const list = await invoke<Entry[]>("history_list");
+  // Pinned first, then newest first.
+  entries = list.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.time - a.time);
+  if (tab === "history") filter();
+}
+
+/** "vor 5 min", "gestern 14:05", "28.11. 09:12". */
+function when(time: number): string {
+  const d = new Date(time);
+  const minutes = Math.round((Date.now() - time) / 60000);
+  if (minutes < 1) return "gerade eben";
+  if (minutes < 60) return `vor ${minutes} min`;
+  const clock = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return `heute ${clock}`;
+  const yesterday = new Date(today.getTime() - 86400000);
+  if (d.toDateString() === yesterday.toDateString()) return `gestern ${clock}`;
+  return `${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })} ${clock}`;
+}
+
+const entryTitle = (e: Entry) =>
+  e.kind === "image" ? `Bild · ${e.width} × ${e.height}` : e.text.replace(/\s+/g, " ").trim();
+
+const imageUrl = (e: Entry) => storedImageUrl(`history-${e.id}.png`);
+
+async function pinEntry(e: Entry) {
+  await invoke("history_pin", { id: e.id, pinned: !e.pinned });
+  await loadHistory();
+}
+
+async function deleteEntry(e: Entry) {
+  const index = selected;
+  await invoke("history_delete", { id: e.id });
+  await loadHistory();
+  selected = Math.max(0, Math.min(index, visible.length - 1));
+  updateSelection();
+}
+
+// ---------------------------------------------------------------- list ---
+
+const isEntry = (item: Choice | Entry): item is Entry => "kind" in item;
+
+function setTab(next: Tab) {
+  tab = next;
+  search.placeholder = tab === "history" ? "Verlauf durchsuchen …" : "Baustein suchen …";
+  document.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) =>
+    b.setAttribute("aria-selected", String(b.dataset.tab === tab)),
+  );
+  $("manage").hidden = tab !== "snippets";
+  filter();
+}
+
 function filter() {
   const q = search.value.trim().toLowerCase();
-  if (!q) {
+  if (tab === "history") {
+    visible = q ? entries.filter((e) => e.kind === "text" && e.text.toLowerCase().includes(q)) : entries;
+  } else if (!q) {
     visible = choices;
   } else {
+    // Trigger matches first, then title, then text.
     const score = (c: Choice) => {
       const s = c.snippet;
       if (allTriggers(s).some((t) => t.toLowerCase().includes(q))) return 3;
@@ -122,38 +216,65 @@ function filter() {
   renderList();
 }
 
+function listItem(item: Choice | Entry): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.className = "item";
+  button.setAttribute("role", "option");
+  button.tabIndex = -1;
+  const span = (className: string, text: string) => {
+    const el = document.createElement("span");
+    el.className = className;
+    el.textContent = text;
+    return el;
+  };
+  if (isEntry(item)) {
+    if (item.kind === "image") {
+      const img = document.createElement("img");
+      img.className = "thumb";
+      img.src = imageUrl(item);
+      img.alt = "";
+      button.classList.add("with-thumb");
+      button.append(img);
+    }
+    button.append(
+      span("title", entryTitle(item)),
+      span("pinned", item.pinned ? "angeheftet" : ""),
+      span("folder", when(item.time)),
+    );
+  } else {
+    button.append(
+      span("title", snippetLabel(item.snippet)),
+      span("trigger", item.snippet.trigger),
+      span("folder", item.folder),
+    );
+  }
+  return button;
+}
+
 function renderList() {
   const list = $("list");
   list.replaceChildren();
-  visible.forEach((c, i) => {
-    const item = document.createElement("button");
-    item.className = "item";
-    item.setAttribute("role", "option");
-    item.setAttribute("aria-selected", String(i === selected));
-    item.tabIndex = -1;
-    const title = document.createElement("span");
-    title.className = "title";
-    title.textContent = snippetLabel(c.snippet);
-    const trigger = document.createElement("span");
-    trigger.className = "trigger";
-    trigger.textContent = c.snippet.trigger;
-    const folder = document.createElement("span");
-    folder.className = "folder";
-    folder.textContent = c.folder;
-    item.append(title, trigger, folder);
-    item.addEventListener("mousemove", () => {
+  visible.forEach((item, i) => {
+    const button = listItem(item);
+    button.addEventListener("mousemove", () => {
       if (selected !== i) {
         selected = i;
         updateSelection();
       }
     });
-    item.addEventListener("click", () => void insert());
-    list.append(item);
+    button.addEventListener("click", () => void insert());
+    list.append(button);
   });
   if (visible.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = choices.length ? "Nichts gefunden." : "Noch keine Bausteine.";
+    const all = tab === "history" ? entries : choices;
+    empty.textContent =
+      search.value.trim() && all.length
+        ? "Nichts gefunden."
+        : tab === "history"
+          ? "Noch nichts kopiert – oder der Verlauf ist in den Einstellungen ausgeschaltet."
+          : "Noch keine Bausteine.";
     list.append(empty);
   }
   updateSelection();
@@ -164,12 +285,29 @@ function updateSelection() {
   items.forEach((el, i) => el.setAttribute("aria-selected", String(i === selected)));
   items[selected]?.scrollIntoView({ block: "nearest" });
 
-  const c = visible[selected];
-  $("preview-title").textContent = c ? `${c.folder}${c.uses ? ` · ${c.uses}× verwendet` : ""}` : "";
+  const item = visible[selected];
   const preview = $("preview");
   preview.replaceChildren();
-  if (!c) return;
-  for (const part of render(c.snippet.text, c.snippet.vars).split(/(\[\[[^[\]\n]+\]\])/g)) {
+  $("entry-actions").hidden = !item || !isEntry(item);
+  if (!item) {
+    $("preview-title").textContent = "";
+    return;
+  }
+  if (isEntry(item)) {
+    $("preview-title").textContent = when(item.time);
+    $("pin").textContent = item.pinned ? "Lösen" : "Anheften";
+    if (item.kind === "image") {
+      const img = document.createElement("img");
+      img.src = imageUrl(item);
+      img.alt = entryTitle(item);
+      preview.append(img);
+    } else {
+      preview.textContent = item.text;
+    }
+    return;
+  }
+  $("preview-title").textContent = `${item.folder}${item.uses ? ` · ${item.uses}× verwendet` : ""}`;
+  for (const part of render(item.snippet.text, item.snippet.vars).split(/(\[\[[^[\]\n]+\]\])/g)) {
     const field = /^\[\[([^[\]\n]+)\]\]$/.exec(part);
     if (field) {
       const mark = document.createElement("mark");
@@ -182,20 +320,12 @@ function updateSelection() {
 }
 
 async function insert() {
-  const c = visible[selected];
-  if (!c || busy) return;
+  const item = visible[selected];
+  if (!item || busy) return;
   busy = true;
   try {
-    const values = await askFields({ ...c.snippet, memory: c.key }, "Einfügen");
-    if (values === null) {
-      search.focus();
-      return;
-    }
-    await refreshClipboard();
-    const text = render(c.snippet.text, c.snippet.vars, Date.now(), values);
-    await invoke("insert_text", { text });
-    // Typed: nothing (picked from a list); saved: the whole text.
-    recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length);
+    if (isEntry(item)) await invoke("insert_history", { id: item.id });
+    else await insertSnippet(item);
   } catch (e) {
     console.error(e);
   } finally {
@@ -208,12 +338,19 @@ function close(restore = true) {
   void invoke("hide_picker", { restore });
 }
 
+// ---------------------------------------------------------------- init ---
+
 search.addEventListener("input", filter);
 window.addEventListener("keydown", (e) => {
   if (busy) return;
+  const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+  const item = visible[selected];
   if (e.key === "Escape") {
     e.preventDefault();
     close();
+  } else if (e.key === "Tab") {
+    e.preventDefault();
+    setTab(tab === "snippets" ? "history" : "snippets");
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     const step = e.key === "ArrowDown" ? 1 : -1;
@@ -222,7 +359,27 @@ window.addEventListener("keydown", (e) => {
   } else if (e.key === "Enter") {
     e.preventDefault();
     void insert();
+  } else if (mod && e.key.toLowerCase() === "p" && item && isEntry(item)) {
+    e.preventDefault();
+    void pinEntry(item);
+  } else if (mod && e.key === "Backspace" && item && isEntry(item)) {
+    e.preventDefault();
+    void deleteEntry(item);
   }
+});
+document.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) =>
+  b.addEventListener("click", () => {
+    setTab(b.dataset.tab as Tab);
+    search.focus();
+  }),
+);
+$("pin").addEventListener("click", () => {
+  const item = visible[selected];
+  if (item && isEntry(item)) void pinEntry(item);
+});
+$("delete").addEventListener("click", () => {
+  const item = visible[selected];
+  if (item && isEntry(item)) void deleteEntry(item);
 });
 $("manage").addEventListener("click", () => {
   close(false);
@@ -239,12 +396,17 @@ void listen<{ trigger: string; separator: string | null }>("expand", (e) =>
 );
 // Snippets or settings changed (e.g. in the snippets window).
 void listen("settings-changed", () => void load());
+void listen("history-changed", () => void loadHistory());
 
-void listen("picker-shown", () => {
+void listen<Tab>("picker-shown", (e) => {
   search.value = "";
+  setTab(e.payload === "history" ? "history" : "snippets");
   search.focus();
   void load();
+  void loadHistory();
 });
 
+setTab("snippets");
 search.focus();
 void load();
+void loadHistory();

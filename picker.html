@@ -13,19 +13,30 @@
     <main class="picker">
       <div class="search">
         <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6" /><path d="M15 15l5 5" /></svg>
-        <input id="search" type="text" placeholder="Baustein suchen …" spellcheck="false" autocomplete="off" aria-label="Baustein suchen" />
+        <input id="search" type="text" placeholder="Baustein suchen …" spellcheck="false" autocomplete="off" aria-label="Suchen" />
+        <div class="tabs" role="tablist" aria-label="Ansicht">
+          <button role="tab" data-tab="snippets" title="Tab wechselt">Bausteine</button>
+          <button role="tab" data-tab="history" title="Tab wechselt">Verlauf</button>
+        </div>
         <kbd>esc</kbd>
       </div>
       <div class="body">
         <div id="list" class="list" role="listbox" aria-label="Bausteine"></div>
         <div class="preview">
-          <div id="preview-title" class="preview-title"></div>
+          <div class="preview-head">
+            <div id="preview-title" class="preview-title"></div>
+            <div class="entry-actions" id="entry-actions" hidden>
+              <button id="pin" class="link" title="⌘P bzw. Strg+P">Anheften</button>
+              <button id="delete" class="link danger" title="⌘⌫ bzw. Strg+Rücktaste">Löschen</button>
+            </div>
+          </div>
           <div id="preview" class="preview-text"></div>
         </div>
       </div>
       <footer>
         <span><kbd>↑</kbd><kbd>↓</kbd> auswählen</span>
         <span><kbd>↩</kbd> einfügen</span>
+        <span><kbd>⇥</kbd> Bausteine/Verlauf</span>
         <span class="spacer"></span>
         <button id="manage" class="link">Bausteine verwalten …</button>
       </footer>

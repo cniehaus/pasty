@@ -19,16 +19,23 @@ pub enum Action {
     Capture,
     FullScreen,
     Picker,
+    History,
 }
 
 impl Action {
-    pub const ALL: [Action; 3] = [Action::Capture, Action::FullScreen, Action::Picker];
+    pub const ALL: [Action; 4] = [
+        Action::Capture,
+        Action::FullScreen,
+        Action::Picker,
+        Action::History,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Action::Capture => "Bereich aufnehmen",
             Action::FullScreen => "Ganzen Bildschirm aufnehmen",
             Action::Picker => "Baustein einfügen",
+            Action::History => "Zwischenablage-Verlauf",
         }
     }
 
@@ -37,6 +44,7 @@ impl Action {
             Action::Capture => crate::overlay::start(app),
             Action::FullScreen => crate::overlay::capture_full_screen(app),
             Action::Picker => crate::picker::show(app),
+            Action::History => crate::picker::show_history(app),
         }
     }
 }
@@ -48,6 +56,7 @@ pub struct Shortcuts {
     pub capture: String,
     pub full_screen: String,
     pub picker: String,
+    pub history: String,
 }
 
 impl Default for Shortcuts {
@@ -57,6 +66,7 @@ impl Default for Shortcuts {
             capture: "CmdOrCtrl+Shift+2".into(),
             full_screen: "CmdOrCtrl+Shift+1".into(),
             picker: "CmdOrCtrl+Shift+Space".into(),
+            history: "CmdOrCtrl+Shift+V".into(),
         }
     }
 }
@@ -67,6 +77,7 @@ impl Shortcuts {
             Action::Capture => &self.capture,
             Action::FullScreen => &self.full_screen,
             Action::Picker => &self.picker,
+            Action::History => &self.history,
         }
     }
 
@@ -75,6 +86,7 @@ impl Shortcuts {
             Action::Capture => self.capture = accelerator,
             Action::FullScreen => self.full_screen = accelerator,
             Action::Picker => self.picker = accelerator,
+            Action::History => self.history = accelerator,
         }
     }
 }
