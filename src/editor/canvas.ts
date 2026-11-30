@@ -98,12 +98,13 @@ export class AnnotationCanvas {
    *  (transparent in the export). */
   private readonly backdropLayer = new Konva.Layer({ listening: false });
   private readonly backdrop = new Konva.Rect({ fillPatternImage: checkerboard() as unknown as HTMLImageElement });
-  /** Image, blurred copy and highlighter strokes share one layer, so the
-   *  highlighter can multiply with the image pixels. */
+  /** Image, blurred copy, redactions and highlighter strokes share one
+   *  layer, so the highlighter can multiply with the pixels below it –
+   *  also over a redacted area (it only darkens, it can't reveal). */
   private readonly baseLayer = new Konva.Layer();
   private readonly highlightGroup = new Konva.Group();
-  /** Redactions sit directly on the image, below everything else. */
-  private readonly redactLayer = new Konva.Layer();
+  /** Redactions sit directly on the image, below the highlighter. */
+  private readonly redactGroup = new Konva.Group();
   /** Dimming around spotlights. */
   private readonly dimLayer = new Konva.Layer({ listening: false });
   private readonly dimShape: Konva.Shape;
@@ -154,6 +155,7 @@ export class AnnotationCanvas {
     this.baseLayer.add(
       new Konva.Image({ image, width: image.naturalWidth, height: image.naturalHeight, listening: false }),
       this.blurNode,
+      this.redactGroup,
       this.highlightGroup,
     );
     this.dimShape = new Konva.Shape({
@@ -163,7 +165,7 @@ export class AnnotationCanvas {
     this.dimLayer.add(this.dimShape);
     this.uiLayer.add(this.transformer);
     this.backdropLayer.add(this.backdrop);
-    this.stage.add(this.backdropLayer, this.baseLayer, this.redactLayer, this.dimLayer, this.annotationLayer, this.uiLayer);
+    this.stage.add(this.backdropLayer, this.baseLayer, this.dimLayer, this.annotationLayer, this.uiLayer);
 
     this.stage.on("mousedown touchstart", (e) => {
       this.suppressClick = false;
@@ -291,7 +293,7 @@ export class AnnotationCanvas {
     this.uiLayer.find(".handle").forEach((n) => n.destroy());
     // Nodes are recreated, so a pending mouseleave would never fire.
     this.stage.container().style.cursor = "";
-    this.redactLayer.destroyChildren();
+    this.redactGroup.destroyChildren();
     this.highlightGroup.destroyChildren();
     this.annotationLayer.destroyChildren();
     this.spotlights = [];
@@ -319,7 +321,7 @@ export class AnnotationCanvas {
       // Areas don't catch clicks of other tools, so one can draw over them.
       if (AREA_KINDS.includes(a.kind)) node.listening(this.tool === "select" || this.tool === a.kind);
       const target =
-        a.kind === "highlight" ? this.highlightGroup : a.kind === "redact" ? this.redactLayer : this.annotationLayer;
+        a.kind === "highlight" ? this.highlightGroup : a.kind === "redact" ? this.redactGroup : this.annotationLayer;
       target.add(node);
       if (a.kind === "spotlight") {
         this.spotlights.push({ node, spot: a });
@@ -347,7 +349,7 @@ export class AnnotationCanvas {
     let top = full.y;
     let right = full.x + full.width;
     let bottom = full.y + full.height;
-    const layers = [this.annotationLayer, this.redactLayer, this.highlightGroup];
+    const layers = [this.annotationLayer, this.redactGroup, this.highlightGroup];
     for (const layer of layers) {
       for (const node of layer.getChildren()) {
         // Clipped content (a lens' zoomed image) doesn't count; the ring
@@ -401,7 +403,7 @@ export class AnnotationCanvas {
     this.endCrop();
     this.transformer.nodes([]);
     this.baseLayer.listening(false);
-    this.redactLayer.listening(false);
+    this.redactGroup.listening(false);
     this.annotationLayer.listening(false);
 
     const full = this.fullImage();
@@ -577,7 +579,7 @@ export class AnnotationCanvas {
     this.cropUi.group.destroy();
     this.cropUi = null;
     this.baseLayer.listening(true);
-    this.redactLayer.listening(true);
+    this.redactGroup.listening(true);
     this.annotationLayer.listening(true);
     this.applyFit();
   }
