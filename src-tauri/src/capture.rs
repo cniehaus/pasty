@@ -38,7 +38,40 @@ pub fn snapshot_monitor_under_cursor(app: &AppHandle) -> Result<Snapshot, String
         .and_then(|(x, y)| Monitor::from_point(x, y).ok())
         .or_else(primary_monitor)
         .ok_or("no monitor found")?;
+    snapshot(&monitor)
+}
 
+/// Captures every monitor. Also returns the index of the one under the
+/// mouse cursor (else the primary one), which gets the keyboard focus.
+pub fn snapshot_all_monitors(app: &AppHandle) -> Result<(Vec<Snapshot>, usize), String> {
+    let monitors = Monitor::all().map_err(err)?;
+    if monitors.is_empty() {
+        return Err("no monitor found".into());
+    }
+    let snapshots = monitors
+        .iter()
+        .map(snapshot)
+        .collect::<Result<Vec<_>, _>>()?;
+    let under_cursor = cursor_position(app).and_then(|(x, y)| {
+        snapshots.iter().position(|s| {
+            let b = s.bounds;
+            x >= b.x
+                && y >= b.y
+                && i64::from(x) < i64::from(b.x) + i64::from(b.width)
+                && i64::from(y) < i64::from(b.y) + i64::from(b.height)
+        })
+    });
+    let focused = under_cursor
+        .or_else(|| {
+            monitors
+                .iter()
+                .position(|m| m.is_primary().unwrap_or(false))
+        })
+        .unwrap_or(0);
+    Ok((snapshots, focused))
+}
+
+fn snapshot(monitor: &Monitor) -> Result<Snapshot, String> {
     let bounds = MonitorBounds {
         x: monitor.x().map_err(err)?,
         y: monitor.y().map_err(err)?,
@@ -46,7 +79,6 @@ pub fn snapshot_monitor_under_cursor(app: &AppHandle) -> Result<Snapshot, String
         height: monitor.height().map_err(err)?,
     };
     let image = monitor.capture_image().map_err(err)?;
-
     Ok(Snapshot { image, bounds })
 }
 

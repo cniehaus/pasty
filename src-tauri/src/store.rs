@@ -2,7 +2,7 @@
 //!
 //! Images never touch the disk until the user saves them. The webviews load
 //! them through the custom `pasta://` protocol (see `lib.rs`), which looks
-//! them up here by path, e.g. `frozen.png` or `capture-3.png`.
+//! them up here by path, e.g. `frozen-0.png` or `capture-3.png`.
 
 use std::{
     collections::HashMap,
@@ -14,11 +14,10 @@ use std::{
 
 use image::RgbaImage;
 
-pub const FROZEN_PATH: &str = "frozen.png";
 /// Captures kept for the editor's film strip; older ones are dropped.
 pub const MAX_CAPTURES: usize = 20;
 
-/// Full-monitor snapshot shown in the selection overlay.
+/// Full-monitor snapshot shown in a selection overlay (one per monitor).
 pub struct FrozenScreen {
     pub image: RgbaImage,
     /// Windows visible when the screen was frozen, front to back.
@@ -39,7 +38,8 @@ pub struct WindowRegion {
 
 #[derive(Default)]
 pub struct ImageStore {
-    frozen: Mutex<Option<FrozenScreen>>,
+    /// Frozen monitors of the running selection, by overlay index.
+    frozen: Mutex<Vec<FrozenScreen>>,
     files: Mutex<HashMap<String, Arc<Vec<u8>>>>,
     next_capture_id: AtomicU32,
     /// Capture ids, oldest first.
@@ -50,25 +50,40 @@ pub struct ImageStore {
 }
 
 impl ImageStore {
-    pub fn set_frozen(&self, frozen: FrozenScreen, png: Vec<u8>) {
-        *self.frozen.lock().expect("store poisoned") = Some(frozen);
-        self.insert(FROZEN_PATH.to_owned(), png);
+    /// Replaces the frozen monitors; `pngs[i]` is served as
+    /// [`frozen_path`]`(i)`.
+    pub fn set_frozen(&self, screens: Vec<FrozenScreen>, pngs: Vec<Vec<u8>>) {
+        self.clear_frozen();
+        for (index, png) in pngs.into_iter().enumerate() {
+            self.insert(frozen_path(index), png);
+        }
+        *self.frozen.lock().expect("store poisoned") = screens;
     }
 
-    /// Windows of the current frozen screen, front to back.
-    pub fn frozen_windows(&self) -> Vec<WindowRegion> {
+    /// Windows of a frozen monitor, front to back.
+    pub fn frozen_windows(&self, index: usize) -> Vec<WindowRegion> {
         self.frozen
             .lock()
             .expect("store poisoned")
-            .as_ref()
+            .get(index)
             .map(|f| f.windows.clone())
             .unwrap_or_default()
     }
 
-    /// Removes the frozen screen and returns it, if any.
-    pub fn take_frozen(&self) -> Option<FrozenScreen> {
-        self.remove(FROZEN_PATH);
-        self.frozen.lock().expect("store poisoned").take()
+    /// Removes all frozen monitors and returns the one at `index`, if any.
+    pub fn take_frozen(&self, index: usize) -> Option<FrozenScreen> {
+        let screens = self.clear_frozen();
+        screens.into_iter().nth(index)
+    }
+
+    /// Removes all frozen monitors and returns them.
+    pub fn clear_frozen(&self) -> Vec<FrozenScreen> {
+        let screens = std::mem::take(&mut *self.frozen.lock().expect("store poisoned"));
+        self.files
+            .lock()
+            .expect("store poisoned")
+            .retain(|path, _| !path.starts_with(FROZEN_PREFIX));
+        screens
     }
 
     /// Stores a finished capture and returns its id. Drops the oldest
@@ -141,6 +156,13 @@ impl ImageStore {
     }
 }
 
+const FROZEN_PREFIX: &str = "frozen-";
+
+/// Path of a frozen monitor's image for the overlay page.
+pub fn frozen_path(index: usize) -> String {
+    format!("{FROZEN_PREFIX}{index}.png")
+}
+
 fn capture_path(id: u32) -> String {
     format!("capture-{id}.png")
 }
@@ -178,17 +200,20 @@ mod tests {
     }
 
     #[test]
-    fn take_frozen_clears_the_served_png() {
+    fn take_frozen_clears_all_served_pngs() {
         let store = ImageStore::default();
-        let frozen = FrozenScreen {
-            image: RgbaImage::new(2, 2),
+        let screen = |w| FrozenScreen {
+            image: RgbaImage::new(w, 2),
             windows: Vec::new(),
         };
-        store.set_frozen(frozen, vec![0]);
-        assert!(store.get(FROZEN_PATH).is_some());
+        store.set_frozen(vec![screen(2), screen(3)], vec![vec![0], vec![1]]);
+        assert!(store.get(&frozen_path(0)).is_some());
+        assert!(store.get(&frozen_path(1)).is_some());
 
-        assert!(store.take_frozen().is_some());
-        assert!(store.get(FROZEN_PATH).is_none());
-        assert!(store.take_frozen().is_none());
+        let taken = store.take_frozen(1).expect("second monitor");
+        assert_eq!(taken.image.width(), 3);
+        assert!(store.get(&frozen_path(0)).is_none());
+        assert!(store.get(&frozen_path(1)).is_none());
+        assert!(store.take_frozen(0).is_none());
     }
 }

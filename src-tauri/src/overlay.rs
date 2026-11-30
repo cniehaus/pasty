@@ -2,14 +2,16 @@
 //! top of it, in which the user drags the region to capture.
 //!
 //! Flow:
-//! 1. `start` captures the monitor under the cursor and opens a hidden
-//!    overlay window covering it.
-//! 2. The overlay page loads the frozen image and calls `overlay_ready`,
-//!    which shows the window (avoids flashing an empty window).
-//! 3. The page calls `finish_selection` or `cancel_selection`.
+//! 1. `start` captures every monitor and opens a hidden overlay window
+//!    covering each (`overlay-0`, `overlay-1`, …).
+//! 2. Each overlay page loads its frozen image and calls `overlay_ready`,
+//!    which shows the window (avoids flashing an empty window). The
+//!    overlay under the mouse cursor gets the keyboard focus.
+//! 3. A page calls `finish_selection` or `cancel_selection`, which closes
+//!    all overlays.
 
 use std::{
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -19,10 +21,11 @@ use crate::{
     capture::{self, MonitorBounds, Region, Snapshot},
     editor, notice,
     store::{FrozenScreen, ImageStore, WindowRegion},
-    window_list,
+    window_list::{self, WindowInfo},
 };
 
-const LABEL: &str = "overlay";
+/// Overlay windows are labelled `overlay-<monitor index>`.
+const LABEL_PREFIX: &str = "overlay-";
 /// If the overlay page hasn't reported ready by then, give up and reset.
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -33,6 +36,8 @@ pub struct OverlayState {
     busy: AtomicBool,
     /// Counts captures, so a late watchdog can't close a newer overlay.
     generation: AtomicU64,
+    /// Index of the overlay that gets the keyboard focus.
+    focused: AtomicUsize,
 }
 
 /// Checks the permission and claims the capture slot; false if a capture
@@ -126,9 +131,9 @@ fn watchdog(app: &AppHandle, generation: u64) {
         .generation
         .load(Ordering::Acquire);
     let stuck = current == generation
-        && app
-            .get_webview_window(LABEL)
-            .is_some_and(|w| !w.is_visible().unwrap_or(false));
+        && overlays(app)
+            .iter()
+            .any(|w| !w.is_visible().unwrap_or(false));
     if stuck {
         close(app);
         notice::error(
@@ -141,28 +146,49 @@ fn watchdog(app: &AppHandle, generation: u64) {
 
 fn freeze_and_open(app: &AppHandle) -> Result<(), String> {
     let started = Instant::now();
-    let snapshot = capture::snapshot_monitor_under_cursor(app)?;
+    let (snapshots, focused) = capture::snapshot_all_monitors(app)?;
     let captured = started.elapsed();
-    let png = capture::encode_png(&snapshot.image)?;
+    // Encoding is the slow part; one thread per monitor.
+    let pngs = std::thread::scope(|scope| {
+        let jobs: Vec<_> = snapshots
+            .iter()
+            .map(|s| scope.spawn(|| capture::encode_png(&s.image)))
+            .collect();
+        jobs.into_iter()
+            .map(|job| job.join().unwrap_or_else(|_| Err("encoding failed".into())))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
+    let sizes: Vec<String> = snapshots
+        .iter()
+        .map(|s| format!("{}x{}", s.image.width(), s.image.height()))
+        .collect();
     log::info!(
-        "frozen {}x{} px (capture {captured:?}, encode {:?})",
-        snapshot.image.width(),
-        snapshot.image.height(),
+        "frozen {} px (capture {captured:?}, encode {:?})",
+        sizes.join(" + "),
         started.elapsed() - captured
     );
 
-    app.state::<ImageStore>().set_frozen(
-        FrozenScreen {
-            windows: window_regions(&snapshot),
+    let windows = window_list::visible_windows();
+    let bounds: Vec<MonitorBounds> = snapshots.iter().map(|s| s.bounds).collect();
+    let screens = snapshots
+        .into_iter()
+        .map(|snapshot| FrozenScreen {
+            windows: window_regions(&snapshot, &windows),
             image: snapshot.image,
-        },
-        png,
-    );
-    open_window(app, snapshot.bounds).map_err(|e| e.to_string())
+        })
+        .collect();
+    app.state::<ImageStore>().set_frozen(screens, pngs);
+    app.state::<OverlayState>()
+        .focused
+        .store(focused, Ordering::Release);
+    for (index, b) in bounds.into_iter().enumerate() {
+        open_window(app, index, b).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Visible windows on the captured monitor, as rectangles in the image.
-fn window_regions(snapshot: &Snapshot) -> Vec<WindowRegion> {
+fn window_regions(snapshot: &Snapshot, windows: &[WindowInfo]) -> Vec<WindowRegion> {
     let b = snapshot.bounds;
     let (img_w, img_h) = (
         f64::from(snapshot.image.width()),
@@ -170,8 +196,8 @@ fn window_regions(snapshot: &Snapshot) -> Vec<WindowRegion> {
     );
     // Desktop units (points on macOS) to image pixels.
     let scale = img_w / f64::from(b.width);
-    window_list::visible_windows()
-        .into_iter()
+    windows
+        .iter()
         .filter_map(|w| {
             let x0 = ((w.x - f64::from(b.x)) * scale).clamp(0.0, img_w).round();
             let y0 = ((w.y - f64::from(b.y)) * scale).clamp(0.0, img_h).round();
@@ -185,7 +211,7 @@ fn window_regions(snapshot: &Snapshot) -> Vec<WindowRegion> {
                 return None; // on another monitor
             }
             let label = if w.title.is_empty() {
-                w.app
+                w.app.clone()
             } else {
                 format!("{} – {}", w.app, w.title)
             };
@@ -201,8 +227,9 @@ fn window_regions(snapshot: &Snapshot) -> Vec<WindowRegion> {
         .collect()
 }
 
-fn open_window(app: &AppHandle, bounds: MonitorBounds) -> tauri::Result<()> {
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("overlay.html".into()))
+fn open_window(app: &AppHandle, index: usize, bounds: MonitorBounds) -> tauri::Result<()> {
+    let label = format!("{LABEL_PREFIX}{index}");
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("overlay.html".into()))
         .title("Pasta")
         .decorations(false)
         .resizable(false)
@@ -231,8 +258,10 @@ fn place_over_monitor(window: &WebviewWindow, b: MonitorBounds) -> tauri::Result
 #[cfg(not(target_os = "macos"))]
 fn place_over_monitor(window: &WebviewWindow, b: MonitorBounds) -> tauri::Result<()> {
     use tauri::{PhysicalPosition, PhysicalSize};
-    window.set_size(PhysicalSize::new(b.width, b.height))?;
-    window.set_position(PhysicalPosition::new(b.x, b.y))
+    // Position first: moving to a monitor with another scaling makes
+    // Windows rescale the window, which would spoil an earlier size.
+    window.set_position(PhysicalPosition::new(b.x, b.y))?;
+    window.set_size(PhysicalSize::new(b.width, b.height))
 }
 
 /// Regular always-on-top windows stay below the menu bar and the Dock.
@@ -254,11 +283,29 @@ fn raise_above_menu_bar(window: &WebviewWindow) -> tauri::Result<()> {
     })
 }
 
+/// All overlay windows of the running selection.
+fn overlays(app: &AppHandle) -> Vec<WebviewWindow> {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with(LABEL_PREFIX))
+        .map(|(_, window)| window)
+        .collect()
+}
+
+/// Monitor index of an overlay window.
+fn index_of(window: &WebviewWindow) -> Result<usize, String> {
+    window
+        .label()
+        .strip_prefix(LABEL_PREFIX)
+        .and_then(|i| i.parse().ok())
+        .ok_or_else(|| format!("not an overlay: {}", window.label()))
+}
+
 fn close(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(LABEL) {
+    for window in overlays(app) {
         let _ = window.destroy();
     }
-    app.state::<ImageStore>().take_frozen();
+    app.state::<ImageStore>().clear_frozen();
     app.state::<OverlayState>()
         .busy
         .store(false, Ordering::Release);
@@ -267,17 +314,24 @@ fn close(app: &AppHandle) {
 // Commands are `async` so they run off the main thread; creating windows
 // from a synchronous command can deadlock on Windows.
 
+/// Shows an overlay once its page is ready. The overlay under the mouse
+/// cursor keeps the keyboard focus, whichever page is ready first.
 #[tauri::command]
-pub async fn overlay_ready(window: WebviewWindow) -> Result<(), String> {
-    log::info!("overlay ready");
+pub async fn overlay_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    log::info!("{} ready", window.label());
     window.show().map_err(|e| e.to_string())?;
-    window.set_focus().map_err(|e| e.to_string())
+    let focused = app.state::<OverlayState>().focused.load(Ordering::Acquire);
+    let target = app
+        .get_webview_window(&format!("{LABEL_PREFIX}{focused}"))
+        .filter(|w| w.is_visible().unwrap_or(false))
+        .unwrap_or(window);
+    target.set_focus().map_err(|e| e.to_string())
 }
 
 /// Windows under the frozen screen, for click-to-capture in the overlay.
 #[tauri::command]
-pub fn frozen_windows(app: AppHandle) -> Vec<WindowRegion> {
-    app.state::<ImageStore>().frozen_windows()
+pub fn frozen_windows(app: AppHandle, window: WebviewWindow) -> Result<Vec<WindowRegion>, String> {
+    Ok(app.state::<ImageStore>().frozen_windows(index_of(&window)?))
 }
 
 #[tauri::command]
@@ -288,10 +342,15 @@ pub async fn cancel_selection(app: AppHandle) {
 /// Takes a single window on its own (without windows in front of it).
 /// Falls back to cutting `region` out of the frozen screen.
 #[tauri::command]
-pub async fn finish_window(app: AppHandle, id: u32, region: Region) -> Result<(), String> {
+pub async fn finish_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: u32,
+    region: Region,
+) -> Result<(), String> {
     let frozen = app
         .state::<ImageStore>()
-        .take_frozen()
+        .take_frozen(index_of(&window)?)
         .ok_or("no frozen screen")?;
     close(&app);
 
@@ -306,10 +365,14 @@ pub async fn finish_window(app: AppHandle, id: u32, region: Region) -> Result<()
 }
 
 #[tauri::command]
-pub async fn finish_selection(app: AppHandle, region: Region) -> Result<(), String> {
+pub async fn finish_selection(
+    app: AppHandle,
+    window: WebviewWindow,
+    region: Region,
+) -> Result<(), String> {
     let frozen = app
         .state::<ImageStore>()
-        .take_frozen()
+        .take_frozen(index_of(&window)?)
         .ok_or("no frozen screen")?;
     close(&app);
 

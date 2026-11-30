@@ -69,8 +69,8 @@ fn welcome(app: &AppHandle) {
 
 /// Serves images from the [`store::ImageStore`] to the webviews.
 ///
-/// URLs look like `pasta://localhost/frozen.png` (macOS) or
-/// `http://pasta.localhost/frozen.png` (Windows); the frontend builds them
+/// URLs look like `pasta://localhost/frozen-0.png` (macOS) or
+/// `http://pasta.localhost/frozen-0.png` (Windows); the frontend builds them
 /// with `convertFileSrc(path, "pasta")`.
 fn serve_image(app: &AppHandle, path: &str) -> Response<Cow<'static, [u8]>> {
     let path = path.trim_start_matches('/');

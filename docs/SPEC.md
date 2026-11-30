@@ -53,9 +53,11 @@ Ziel: Bildschirmfotos aufnehmen und mit Text und Nummern 1/2/3/4 annotieren.
 
 - Auslösen per globalem Tastenkürzel (Vorschlag: ⌘⇧2 bzw. Strg+Umschalt+2)
   und über ein Tray-/Menüleisten-Icon.
-- **Bildschirm einfrieren:** Beim Auslösen wird zuerst der ganze Bildschirm
-  aufgenommen und als Standbild im Vollbild angezeigt. Darauf wird der Bereich
-  markiert. So ändert sich nichts mehr, während man auswählt.
+- **Bildschirm einfrieren:** Beim Auslösen werden zuerst alle Bildschirme
+  aufgenommen und jeweils als Standbild im Vollbild angezeigt. Darauf wird der
+  Bereich markiert – auf einem beliebigen Bildschirm (eine Auswahl bleibt auf
+  einem Bildschirm). So ändert sich nichts mehr, während man auswählt.
+  „Ganzer Bildschirm“ (⌘⇧1) nimmt den Bildschirm unter dem Mauszeiger.
 - **Auswahl-Overlay** (Vorbild: Screenpresso):
   - Standbild leicht abgedunkelt, der markierte Bereich erscheint hell mit
     farbigem Rahmen.
@@ -118,8 +120,8 @@ geplant).
   Bedienungshilfen (Tastatur-Hook für Textexpansion) erfordern
   Nutzerfreigaben. Die App muss verständlich durch diese Freigaben führen.
 - **Overlay zur Bereichsauswahl:** Transparentes, randloses Fenster über allen
-  anderen Fenstern, perspektivisch über mehrere Monitore und mit
-  unterschiedlicher Skalierung (Retina/HiDPI).
+  anderen Fenstern, je eines pro Monitor, auch bei unterschiedlicher
+  Skalierung (Retina/HiDPI).
 - **Zwischenablage mit Bildern:** Format muss in allen drei Mail-Programmen
   korrekt ankommen.
 - Reife der Rust-Crates für Aufnahme, Hotkeys und Tastatur-Hooks wird vor

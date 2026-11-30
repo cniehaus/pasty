@@ -5,8 +5,12 @@
 // Dragging selects a region; hovering highlights the window under the
 // cursor and a click (without dragging) takes that window.
 // Coordinates sent to Rust are in image pixels.
+//
+// There is one overlay per monitor (window label `overlay-<index>`); each
+// shows its own frozen monitor. A selection stays on one monitor.
 
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { storedImageUrl } from "./images";
 
 interface Point {
@@ -240,13 +244,27 @@ canvas.addEventListener("pointerdown", (e) => {
 });
 
 canvas.addEventListener("pointermove", (e) => {
-  cursor = { x: e.clientX, y: e.clientY };
+  // While dragging, the pointer may leave towards another monitor.
+  cursor = {
+    x: Math.max(0, Math.min(e.clientX, window.innerWidth)),
+    y: Math.max(0, Math.min(e.clientY, window.innerHeight)),
+  };
+  requestDraw();
+});
+
+// The mouse moved to another monitor: no crosshair or highlight here.
+canvas.addEventListener("pointerleave", () => {
+  if (anchor) return;
+  cursor = null;
   requestDraw();
 });
 
 canvas.addEventListener("pointerup", (e) => {
   if (e.button !== 0 || !anchor || closing) return;
-  cursor = { x: e.clientX, y: e.clientY };
+  cursor = {
+    x: Math.max(0, Math.min(e.clientX, window.innerWidth)),
+    y: Math.max(0, Math.min(e.clientY, window.innerHeight)),
+  };
   void finish();
 });
 
@@ -281,4 +299,5 @@ frozen.addEventListener("load", async () => {
   await invoke("overlay_ready");
 });
 frozen.addEventListener("error", () => void cancel());
-frozen.src = storedImageUrl("frozen.png");
+const monitor = getCurrentWindow().label.replace("overlay-", "");
+frozen.src = storedImageUrl(`frozen-${monitor}.png`);
