@@ -36,6 +36,8 @@ import { render as renderSnippet } from "../snippet-model";
 export const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 export const TEXT_LINE_HEIGHT = 1.2;
 const SELECTION_COLOR = "#1e88e5";
+/** Name of groups whose content is clipped (see contentBounds). */
+const CLIPPED = "clipped";
 /** Blur radius outside magnifiers, in logical points. */
 const BLUR_RADIUS = 6;
 /** Minimum drag distance (screen pixels) that counts as drawing. */
@@ -317,12 +319,20 @@ export class AnnotationCanvas {
     const layers = [this.annotationLayer, this.redactLayer, this.highlightGroup];
     for (const layer of layers) {
       for (const node of layer.getChildren()) {
-        // Relative to the layer: image pixels, independent of the zoom.
-        const r = node.getClientRect({ relativeTo: layer as Konva.Container });
-        left = Math.min(left, r.x);
-        top = Math.min(top, r.y);
-        right = Math.max(right, r.x + r.width);
-        bottom = Math.max(bottom, r.y + r.height);
+        // Clipped content (a lens' zoomed image) doesn't count; the ring
+        // around it does.
+        const parts =
+          node instanceof Konva.Group && node.findOne(`.${CLIPPED}`)
+            ? node.getChildren().filter((child) => !child.hasName(CLIPPED))
+            : [node];
+        for (const part of parts) {
+          // Relative to the layer: image pixels, independent of the zoom.
+          const r = part.getClientRect({ relativeTo: layer as Konva.Container });
+          left = Math.min(left, r.x);
+          top = Math.min(top, r.y);
+          right = Math.max(right, r.x + r.width);
+          bottom = Math.max(bottom, r.y + r.height);
+        }
       }
     }
     const x = Math.floor(left);
@@ -706,6 +716,9 @@ export class AnnotationCanvas {
     const ring = strokeWidth(m.size, this.pixelRatio);
 
     const lens = new Konva.Group({
+      // Marked, so contentBounds() can skip it: Konva's getClientRect()
+      // ignores the clip and would report the whole zoomed image.
+      name: CLIPPED,
       clipFunc: (ctx) => ctx.arc(0, 0, m.radius, 0, Math.PI * 2, false),
     });
     // Zoom into the redacted image so a lens can't reveal hidden content.
