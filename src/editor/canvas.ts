@@ -36,6 +36,8 @@ import { render as renderSnippet } from "../snippet-model";
 export const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 export const TEXT_LINE_HEIGHT = 1.2;
 const SELECTION_COLOR = "#1e88e5";
+/** Largest view zoom: this many screen pixels per real pixel. */
+const MAX_ZOOM = 8;
 /** Name of groups whose content is clipped (see contentBounds). */
 const CLIPPED = "clipped";
 /** Blur radius outside magnifiers, in logical points. */
@@ -124,6 +126,8 @@ export class AnnotationCanvas {
   /** Set after a drag-draw so the trailing click doesn't also act. */
   private suppressClick = false;
   private scale = 1;
+  /** View zoom on top of the fitted size (1 = fit). */
+  private zoomFactor = 1;
   /** Space the stage may use, from the last `fit` call. */
   private available = { width: 1, height: 1 };
   /** Part of the image shown and exported (the crop, or all of it). */
@@ -242,14 +246,41 @@ export class AnnotationCanvas {
     return this.cropUi ? this.fullImage() : this.region;
   }
 
-  private applyFit(): void {
+  /** Scale that fits the visible part into the available space (≤ 100 %). */
+  private fitScale(): number {
     const r = this.shown();
     const m = this.cropUi ? CROP_MARGIN : 0;
-    this.scale = Math.min(
+    return Math.min(
       1 / this.pixelRatio,
       (this.available.width - 2 * m) / r.width,
       (this.available.height - 2 * m) / r.height,
     );
+  }
+
+  /** View zoom relative to the fitted size (1 = fit). */
+  get zoom(): number {
+    return this.zoomFactor;
+  }
+
+  /**
+   * Zooms the view: from fitted (1) up to 8 × the real pixel size. Cropping
+   * always shows the fitted image.
+   */
+  setZoom(zoom: number): void {
+    const max = MAX_ZOOM / this.pixelRatio / this.fitScale();
+    this.zoomFactor = this.cropUi ? 1 : Math.min(Math.max(1, zoom), Math.max(1, max));
+    this.applyFit();
+  }
+
+  /** Zoom in percent of the real pixel size, for display. */
+  get zoomPercent(): number {
+    return Math.round(this.scale * this.pixelRatio * 100);
+  }
+
+  private applyFit(): void {
+    const r = this.shown();
+    const m = this.cropUi ? CROP_MARGIN : 0;
+    this.scale = this.fitScale() * (this.cropUi ? 1 : this.zoomFactor);
     this.stage.size({ width: r.width * this.scale + 2 * m, height: r.height * this.scale + 2 * m });
     this.stage.scale({ x: this.scale, y: this.scale });
     this.stage.position({ x: m - r.x * this.scale, y: m - r.y * this.scale });

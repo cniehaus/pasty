@@ -596,6 +596,49 @@ function layout() {
   canvas?.fit(stageArea.clientWidth - 2 * STAGE_MARGIN, stageArea.clientHeight - 2 * STAGE_MARGIN);
 }
 
+// ----------------------------------------------------------------- zoom ---
+
+/**
+ * Zooms the view, keeping the image point under (clientX, clientY) in
+ * place; without a point, around the middle of the visible area.
+ */
+function zoomTo(zoom: number, clientX?: number, clientY?: number) {
+  if (!canvas || cropping) return;
+  const area = stageArea.getBoundingClientRect();
+  const x = clientX ?? area.left + area.width / 2;
+  const y = clientY ?? area.top + area.height / 2;
+  const before = stageEl.getBoundingClientRect();
+  // Image point under the pointer, in stage pixels at the old scale.
+  const fx = (x - before.left) / before.width;
+  const fy = (y - before.top) / before.height;
+  canvas.setZoom(zoom);
+  refresh(); // hit areas and handles depend on the scale
+  const after = stageEl.getBoundingClientRect();
+  stageArea.scrollLeft += after.left + fx * after.width - x;
+  stageArea.scrollTop += after.top + fy * after.height - y;
+  styleTextarea();
+}
+
+const ZOOM_STEP = 1.25;
+
+function setupZoom() {
+  // ⌘/Ctrl + wheel and trackpad pinch (arrives as wheel with ctrlKey).
+  stageArea.addEventListener(
+    "wheel",
+    (e) => {
+      if (!canvas || !(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      zoomTo(canvas.zoom * Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY);
+    },
+    { passive: false },
+  );
+  // The text field is placed in window coordinates.
+  stageArea.addEventListener("scroll", styleTextarea);
+  $("#zoom-fit").addEventListener("click", () => zoomTo(1));
+  $("#zoom-in").addEventListener("click", () => canvas && zoomTo(canvas.zoom * ZOOM_STEP));
+  $("#zoom-out").addEventListener("click", () => canvas && zoomTo(canvas.zoom / ZOOM_STEP));
+}
+
 // --------------------------------------------------------- text editing ---
 
 function startEditing(draft: TextNote, isNew: boolean) {
@@ -961,6 +1004,14 @@ function updatePanels() {
   for (const id of ["#copy", "#save", "#save-as"]) $<HTMLButtonElement>(id).disabled = !doc;
 
   const index = doc ? docs.indexOf(doc) : -1;
+  $("#zoom").hidden = !canvas;
+  if (canvas) {
+    $("#zoom-level").textContent = `${canvas.zoomPercent} %`;
+    const fitted = canvas.zoom <= 1;
+    $<HTMLButtonElement>("#zoom-out").disabled = fitted || !!cropping;
+    $<HTMLButtonElement>("#zoom-fit").disabled = fitted || !!cropping;
+    $<HTMLButtonElement>("#zoom-in").disabled = !!cropping;
+  }
   $("#doc-title").textContent = doc
     ? `Aufnahme ${index + 1} von ${docs.length} · ${canvas?.outputSize.width ?? doc.image.naturalWidth} × ${canvas?.outputSize.height ?? doc.image.naturalHeight} px${cropOf(annotations()) ? " (zugeschnitten)" : ""}`
     : "";
@@ -1004,6 +1055,21 @@ window.addEventListener("keydown", (e) => {
   const mod = IS_MAC ? e.metaKey : e.ctrlKey;
   const key = e.key.toLowerCase();
 
+  if (mod && (key === "+" || key === "=")) {
+    e.preventDefault();
+    if (canvas) zoomTo(canvas.zoom * ZOOM_STEP);
+    return;
+  }
+  if (mod && key === "-") {
+    e.preventDefault();
+    if (canvas) zoomTo(canvas.zoom / ZOOM_STEP);
+    return;
+  }
+  if (mod && key === "0") {
+    e.preventDefault();
+    zoomTo(1);
+    return;
+  }
   if (mod && key === "z") {
     e.preventDefault();
     if (e.shiftKey) redo();
@@ -1169,6 +1235,7 @@ async function init() {
   }
   switchTo(docs[docs.length - 1] ?? null);
 
+  setupZoom();
   window.addEventListener("resize", () => {
     finishEditing();
     layout();

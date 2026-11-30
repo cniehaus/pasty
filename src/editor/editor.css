@@ -233,16 +233,19 @@ kbd {
 
 /* Stage (centre) */
 
+/* Scrolls when zoomed in; "margin: auto" centres the image without
+   cutting off its top/left edge when it is larger than the area. */
 .stage {
   grid-area: stage;
   position: relative;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
+  display: flex;
+  overflow: auto;
   min-height: 0;
 }
 
 #stage {
+  flex: none;
+  margin: auto;
   box-shadow: 0 2px 14px rgb(0 0 0 / 0.25);
   background: #fff;
 }
@@ -748,4 +751,45 @@ kbd {
 
 #tooltip.visible {
   opacity: 1;
+}
+
+/* Zoom controls next to the document title */
+.doc-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--panel-line);
+  border-radius: 8px;
+}
+
+.zoom button {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.zoom button:disabled {
+  opacity: 0.35;
+}
+
+.zoom-level {
+  min-width: 44px;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-fit {
+  font-size: 12px;
+  font-weight: 500 !important;
 }

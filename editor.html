@@ -20,7 +20,15 @@
           <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" /></svg>
         </button>
       </div>
-      <div class="doc-title" id="doc-title"></div>
+      <div class="doc-title">
+        <span id="doc-title"></span>
+        <div class="zoom" id="zoom" role="group" aria-label="Zoom">
+          <button id="zoom-out" title="Verkleinern (⌘− oder ⌘ + Mausrad)" aria-label="Verkleinern">−</button>
+          <span id="zoom-level" class="zoom-level" aria-live="polite"></span>
+          <button id="zoom-in" title="Vergrößern (⌘+ oder ⌘ + Mausrad)" aria-label="Vergrößern">+</button>
+          <button id="zoom-fit" class="zoom-fit" title="Ganzes Bild zeigen (⌘0)">Einpassen</button>
+        </div>
+      </div>
       <div class="group">
         <div class="help">
           <button id="help" class="icon" title="Hilfe und Informationen" aria-label="Hilfe" aria-haspopup="menu" aria-expanded="false">
