@@ -793,3 +793,34 @@ kbd {
   font-size: 12px;
   font-weight: 500 !important;
 }
+
+/* Printing shows only the annotated image, fitted to the page. */
+#print-image {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 10mm;
+  }
+
+  html,
+  body {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+
+  body > *:not(#print-image) {
+    display: none !important;
+  }
+
+  #print-image {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 2px);
+    margin: 0 auto;
+    object-fit: contain;
+  }
+}

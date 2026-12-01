@@ -43,6 +43,7 @@
             <button role="menuitem" data-help="about">Über Pasta …</button>
           </div>
         </div>
+        <button id="print" class="text-button" title="Bild drucken (⌘P)">Drucken …</button>
         <button id="save-as" class="text-button" title="Speichern unter … (⇧⌘S)">Speichern unter …</button>
         <button id="save" class="text-button" title="In Bilder/Pasta speichern (⌘S)">Speichern</button>
         <button id="copy" class="text-button primary" title="In die Zwischenablage kopieren (⌘C)">Kopieren</button>
@@ -300,6 +301,8 @@
     </footer>
 
     <div id="toast" role="status" aria-live="polite"></div>
+    <!-- Only visible when printing: the annotated image (see printImage). -->
+    <img id="print-image" alt="" />
     <div id="tooltip" role="tooltip"></div>
   </body>
 </html>

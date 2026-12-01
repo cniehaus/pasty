@@ -73,6 +73,13 @@ fn focus(window: &tauri::WebviewWindow) {
 // Commands used by the editor page.
 
 /// Capture ids, oldest first.
+/// Opens the system print dialog for the editor page, whose print styles
+/// show only the annotated image.
+#[tauri::command]
+pub async fn print_editor(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn list_captures(app: AppHandle) -> Vec<u32> {
     app.state::<ImageStore>().captures()

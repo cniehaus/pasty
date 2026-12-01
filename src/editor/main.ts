@@ -778,6 +778,28 @@ async function saveAs() {
   if (path) await saveTo(path);
 }
 
+let printUrl: string | undefined;
+
+/** Prints only the annotated image (the page's print styles hide the rest). */
+async function printImage() {
+  finishEditing();
+  if (!doc) return;
+  try {
+    if (cropping) applyCrop();
+    if (!canvas) return;
+    const blob = await canvas.exportPng();
+    const img = $<HTMLImageElement>("#print-image");
+    if (printUrl) URL.revokeObjectURL(printUrl);
+    printUrl = URL.createObjectURL(blob);
+    img.src = printUrl;
+    await img.decode();
+    // Native print dialog; window.print() does nothing in WKWebView.
+    await invoke("print_editor");
+  } catch (e) {
+    toast(`Drucken fehlgeschlagen: ${e}`, true);
+  }
+}
+
 let toastTimer: number | undefined;
 function toast(message: string, error = false) {
   const el = $<HTMLDivElement>("#toast");
@@ -850,6 +872,7 @@ function buildPanels() {
   $("#copy").addEventListener("click", () => void copyToClipboard());
   $("#save").addEventListener("click", () => void saveTo(defaultFileName()));
   $("#save-as").addEventListener("click", () => void saveAs());
+  $("#print").addEventListener("click", () => void printImage());
   $("#delete").addEventListener("click", deleteSelected);
   setupHelpMenu();
   $("#crop-apply").addEventListener("click", applyCrop);
@@ -1001,7 +1024,7 @@ function updatePanels() {
 
   $<HTMLButtonElement>("#undo").disabled = !doc?.history.canUndo;
   $<HTMLButtonElement>("#redo").disabled = !doc?.history.canRedo;
-  for (const id of ["#copy", "#save", "#save-as"]) $<HTMLButtonElement>(id).disabled = !doc;
+  for (const id of ["#copy", "#save", "#save-as", "#print"]) $<HTMLButtonElement>(id).disabled = !doc;
 
   const index = doc ? docs.indexOf(doc) : -1;
   $("#zoom").hidden = !canvas;
@@ -1080,6 +1103,9 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && key === "c") {
     e.preventDefault();
     void copyToClipboard();
+  } else if (mod && key === "p") {
+    e.preventDefault();
+    void printImage();
   } else if (mod && key === ",") {
     e.preventDefault();
     void showSettings();

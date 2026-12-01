@@ -295,6 +295,7 @@ pub fn run() {
             overlay::finish_window,
             export::copy_png,
             export::save_png,
+            editor::print_editor,
             editor::list_captures,
             editor::remove_capture,
             editor::save_annotations,
