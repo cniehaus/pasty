@@ -13,6 +13,8 @@ use std::{thread, time::Duration};
 const ACTIVATE_DELAY: Duration = Duration::from_millis(180);
 /// Time for the target app to read the clipboard before it is restored.
 const RESTORE_DELAY: Duration = Duration::from_millis(900);
+/// Time for the target app to insert the text before the cursor moves.
+const CURSOR_DELAY: Duration = Duration::from_millis(150);
 
 /// The app (macOS: process id) or window (Windows: HWND) to paste into.
 #[derive(Debug, Clone, Copy)]
@@ -39,9 +41,12 @@ pub enum Content {
 /// Puts a snippet's text into `target`: clipboard, activate, paste, then
 /// the previous clipboard comes back. Not recorded in the history. Blocks
 /// for about a second; call it off the main thread.
-pub fn insert(text: &str, target: Option<Target>) -> Result<Outcome, String> {
+///
+/// `back`: afterwards move the cursor this many characters to the left
+/// (espanso's `$|$` marks where the cursor should end up).
+pub fn insert(text: &str, target: Option<Target>, back: usize) -> Result<Outcome, String> {
     crate::history::suppress(true);
-    let result = paste(Content::Text(text.to_string()), target, true);
+    let result = paste(Content::Text(text.to_string()), target, true, back);
     // The restored clipboard must not count as a new copy either.
     thread::sleep(Duration::from_millis(600));
     crate::history::suppress(false);
@@ -51,10 +56,15 @@ pub fn insert(text: &str, target: Option<Target>) -> Result<Outcome, String> {
 /// Pastes a history entry; it stays on the clipboard (and moves to the
 /// top of the history), as one expects from a clipboard manager.
 pub fn insert_content(content: Content, target: Option<Target>) -> Result<Outcome, String> {
-    paste(content, target, false)
+    paste(content, target, false, 0)
 }
 
-fn paste(content: Content, target: Option<Target>, restore: bool) -> Result<Outcome, String> {
+fn paste(
+    content: Content,
+    target: Option<Target>,
+    restore: bool,
+    back: usize,
+) -> Result<Outcome, String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     let previous = restore.then(|| Saved::take(&mut clipboard));
     match content {
@@ -82,6 +92,11 @@ fn paste(content: Content, target: Option<Target>, restore: bool) -> Result<Outc
     }
     thread::sleep(ACTIVATE_DELAY);
     send_paste();
+    if back > 0 {
+        // Let the app insert the text before moving the cursor.
+        thread::sleep(CURSOR_DELAY);
+        platform::send_left(back);
+    }
     if let Some(previous) = previous {
         thread::sleep(RESTORE_DELAY);
         previous.restore(&mut clipboard);
@@ -135,6 +150,7 @@ mod platform {
     /// Virtual key codes (kVK_…); the same on all keyboard layouts.
     const KEY_V: u16 = 9;
     const KEY_DELETE: u16 = 51;
+    const KEY_LEFT: u16 = 123;
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -198,6 +214,12 @@ mod platform {
             tap_key(KEY_DELETE, CGEventFlags::empty());
         }
     }
+
+    pub fn send_left(count: usize) {
+        for _ in 0..count {
+            tap_key(KEY_LEFT, CGEventFlags::empty());
+        }
+    }
 }
 
 // -------------------------------------------------------------- Windows ---
@@ -208,8 +230,8 @@ mod platform {
 
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
-            VK_BACK, VK_CONTROL, VK_V,
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+            SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LEFT, VK_V,
         },
         WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow},
     };
@@ -261,6 +283,26 @@ mod platform {
         }
     }
 
+    pub fn send_left(count: usize) {
+        // Arrow keys are extended keys; without the flag some apps see the
+        // numpad's 4.
+        let arrow = |up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_LEFT,
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_EXTENDEDKEY | if up { KEYEVENTF_KEYUP } else { 0 },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        for _ in 0..count {
+            send(&[arrow(false), arrow(true)]);
+        }
+    }
+
     pub fn send_paste() {
         send(&[
             key(VK_CONTROL, false),
@@ -283,6 +325,7 @@ mod platform {
     }
     pub fn send_paste() {}
     pub fn send_backspaces(_count: usize) {}
+    pub fn send_left(_count: usize) {}
 }
 
 use platform::send_paste;

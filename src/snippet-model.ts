@@ -303,6 +303,30 @@ export function render(text: string, vars: readonly Var[], time = Date.now(), va
     });
 }
 
+/** espanso's cursor mark: after inserting, the cursor goes here. */
+export const CURSOR_MARK = "$|$";
+
+/**
+ * Removes the cursor mark from a rendered text and counts the characters
+ * after it: the cursor moves back that far after pasting. Characters as
+ * the user sees them (an emoji or "é" is one arrow key press).
+ */
+export function placeCursor(text: string): { text: string; back: number } {
+  const at = text.indexOf(CURSOR_MARK);
+  if (at < 0) return { text, back: 0 };
+  const after = text.slice(at + CURSOR_MARK.length).replaceAll(CURSOR_MARK, "");
+  const segments = [...new Intl.Segmenter("de", { granularity: "grapheme" }).segment(after)];
+  return { text: text.slice(0, at) + after, back: segments.length };
+}
+
+/** How previews show the cursor mark. */
+export function cursorMark(): HTMLElement {
+  const mark = document.createElement("span");
+  mark.className = "cursor-mark";
+  mark.title = "Hier steht der Cursor nach dem Einfügen ($|$)";
+  return mark;
+}
+
 /** The snippet's own definition, else a global one (profile). */
 function findVar(vars: readonly Var[], name: string): Var | undefined {
   return vars.find((x) => x.name === name) ?? globalVars.find((x) => x.name === name);
@@ -315,6 +339,7 @@ function findVar(vars: readonly Var[], name: string): Var | undefined {
 export function resolveForStamp(text: string, vars: readonly Var[], values: Record<string, string>): { text: string; vars: Var[] } {
   const dates = vars.filter((v) => v.type === "date");
   const resolved = text
+    .replaceAll(CURSOR_MARK, "")
     .replace(FIELD_PATTERN, (match, raw: string) => values[raw.trim()] ?? match)
     .replace(VAR_PATTERN, (match, name: string) => {
       const v = findVar(vars, name);

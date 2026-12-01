@@ -7,6 +7,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { SHORTCUT_DEFAULTS, formatShortcut } from "./shortcut-format";
 import {
+  CURSOR_MARK,
+  cursorMark,
   type Library,
   type SharedSnippets,
   type Snippet,
@@ -349,14 +351,21 @@ function select(id: string | null) {
   renderEditor();
 }
 
-function addSnippet() {
-  if (view.kind !== "all" && view.kind !== "folder") return;
+/** New snippet; `text` comes e.g. from the clipboard history. */
+function addSnippet(text = "") {
+  if (view.kind !== "all" && view.kind !== "folder") {
+    if (!text) return;
+    view = { kind: "all" };
+  }
   const folder = view.kind === "folder" ? view.id : library.folders[0].id;
+  // Title suggestion: the start of the first line.
+  const firstLine = text.trim().split("\n")[0].trim();
+  const title = firstLine.length > 40 ? `${firstLine.slice(0, 40).trimEnd()} …` : firstLine;
   const snippet: Snippet = {
     id: newId(),
-    title: "",
+    title,
     trigger: "",
-    text: "",
+    text,
     vars: [],
     formFields: null,
     extra: {},
@@ -369,7 +378,15 @@ function addSnippet() {
   $<HTMLInputElement>("search").value = "";
   select(snippet.id);
   renderSidebar();
-  $("title").focus();
+  const titleInput = $<HTMLInputElement>("title");
+  titleInput.focus();
+  titleInput.select();
+}
+
+/** A text waits to become a snippet (from the clipboard history). */
+async function takeNewSnippet() {
+  const text = await invoke<string | null>("take_new_snippet");
+  if (text) addSnippet(text);
 }
 
 function deleteSnippet() {
@@ -520,9 +537,11 @@ function updateDerived(s: Snippet) {
   if (!filled.trim()) {
     preview.textContent = "–";
   } else {
-    for (const part of filled.split(/(\[\[[^[\]\n]+\]\])/g)) {
+    for (const part of filled.split(/(\[\[[^[\]\n]+\]\]|\$\|\$)/g)) {
       const field = /^\[\[([^[\]\n]+)\]\]$/.exec(part);
-      if (field) {
+      if (part === CURSOR_MARK) {
+        preview.append(cursorMark());
+      } else if (field) {
         const mark = document.createElement("mark");
         mark.textContent = field[1].trim().replace(/_/g, " ");
         mark.title = "Eingabefeld – wird beim Einfügen abgefragt";
@@ -726,7 +745,7 @@ async function init() {
   await useProfile();
 
   $("add-folder").addEventListener("click", addFolder);
-  $("add-snippet").addEventListener("click", addSnippet);
+  $("add-snippet").addEventListener("click", () => addSnippet());
   $("delete-snippet").addEventListener("click", deleteSnippet);
   $("copy-shared").addEventListener("click", copyShared);
   $("rename-folder").addEventListener("click", () => view.kind === "folder" && startRename(view.id));
@@ -771,8 +790,10 @@ async function init() {
   window.addEventListener("blur", () => void flushSave());
   await listen("settings-changed", () => void reloadSettings());
   await listen("snippets-imported", () => void reloadLibrary());
+  await listen("new-snippet", () => void takeNewSnippet());
 
   render();
+  await takeNewSnippet();
   await reloadShared();
 }
 

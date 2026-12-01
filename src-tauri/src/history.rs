@@ -275,6 +275,22 @@ pub fn content(app: &AppHandle, id: u64) -> Option<crate::paste::Content> {
     }
 }
 
+/// Opens an image entry in the editor, to annotate it.
+#[tauri::command]
+pub async fn history_open_editor(app: AppHandle, id: u64) -> Result<(), String> {
+    let Some(crate::paste::Content::Image {
+        width,
+        height,
+        bytes,
+    }) = content(&app, id)
+    else {
+        return Err("Der Eintrag ist kein Bild.".into());
+    };
+    let image = image::RgbaImage::from_raw(width as u32, height as u32, bytes)
+        .ok_or("Das Bild konnte nicht gelesen werden.")?;
+    crate::editor::open(&app, &image)
+}
+
 #[tauri::command]
 pub fn history_list(app: AppHandle) -> Vec<Entry> {
     app.state::<HistoryState>().entries.lock().unwrap().clone()

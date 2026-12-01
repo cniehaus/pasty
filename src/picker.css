@@ -227,7 +227,9 @@ footer kbd {
 
 .entry-actions {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 12px;
   font-size: 12px;
 }
 
@@ -337,4 +339,8 @@ footer kbd {
 
 .emoji-grid .empty {
   grid-column: 1 / -1;
+}
+
+[hidden] {
+  display: none !important;
 }

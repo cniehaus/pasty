@@ -41,7 +41,7 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [ ] espanso-Funktionen, die noch fehlen:
   - [ ] `propagate_case` (`alh` → although, `Alh` → Although)
   - [x] Variable `clipboard` (Inhalt der Zwischenablage einfügen)
-  - [ ] Cursorposition `$|$` nach dem Einfügen
+  - [x] Cursorposition `$|$` nach dem Einfügen
   - [ ] Unterordner im gemeinsamen Ordner (espanso liest sie mit)
   - [ ] `global_vars` einer Datei
   - [ ] `markdown` / `html` (formatierte Bausteine, z. B. Signatur mit Link) – ggf. mit Bild
@@ -53,7 +53,7 @@ Stand: 29.11.2026 (Version 0.1.14)
   - [x] Schritt 2: Verlauf im Hintergrund (Passwort-Manager überspringen, abschaltbar, Dauer/Anzahl einstellbar)
   - [ ] Einzelne Programme vom Verlauf ausschließen
   - [x] Schritt 3: Reiter „Verlauf“ im Suchfenster, Suchfenster-Kürzel + V, Anheften, Löschen
-  - [ ] Schritt 4: Eintrag als Baustein speichern, Bilder im Editor öffnen
+  - [x] Schritt 4: Eintrag als Baustein speichern (⌘S), Bilder im Editor öffnen (⌘O)
 - [ ] Einfüge-Palette um gespeicherte Bilder und Verlauf erweitern
 - [x] **Emoji** im Suchfenster (eigener Reiter, Suchfenster-Kürzel + E, deutsche Suche, meistgenutzte zuerst, mehrere sammeln mit ⇧↩)
   - [ ] Hautfarben (bisher immer die Standardform)

@@ -294,6 +294,7 @@ pub fn run() {
         .manage(expander::ExpanderState::default())
         .manage(shortcuts::ShortcutState::default())
         .manage(history::HistoryState::default())
+        .manage(snippets::NewSnippet::default())
         .register_uri_scheme_protocol("pasta", |ctx, request| {
             serve_image(ctx.app_handle(), request.uri().path())
         })
@@ -321,6 +322,7 @@ pub fn run() {
             history::history_list,
             history::history_pin,
             history::history_delete,
+            history::history_open_editor,
             history::history_clear,
             untis::untis_overview,
             snippets::get_library,
@@ -330,6 +332,8 @@ pub fn run() {
             snippets::import_files,
             snippets::open_match_folder,
             snippets::show_snippets,
+            snippets::new_snippet_from_text,
+            snippets::take_new_snippet,
             snippets::get_profile,
             snippets::save_profile,
             snippets::clipboard_text,

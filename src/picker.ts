@@ -18,7 +18,10 @@ import {
   choiceVars,
   getClipboardText,
   inputFields,
+  CURSOR_MARK,
+  cursorMark,
   loadLibrary,
+  placeCursor,
   loadSharedSnippets,
   recordUse,
   refreshClipboard,
@@ -133,8 +136,8 @@ async function expand(trigger: string, separator: string | null) {
     }
     // Before inserting: insert_text replaces the clipboard.
     await refreshClipboard();
-    const text = render(template, vars, Date.now(), values);
-    await invoke("insert_text", { text: text + (separator ?? "") });
+    const { text, back } = placeCursor(render(template, vars, Date.now(), values) + (separator ?? ""));
+    await invoke("insert_text", { text, back });
     recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length - trigger.length);
   } catch (e) {
     console.error(e);
@@ -150,8 +153,8 @@ async function insertSnippet(c: Choice) {
     return;
   }
   await refreshClipboard();
-  const text = render(c.snippet.text, c.snippet.vars, Date.now(), values);
-  await invoke("insert_text", { text });
+  const { text, back } = placeCursor(render(c.snippet.text, c.snippet.vars, Date.now(), values));
+  await invoke("insert_text", { text, back });
   // Typed: nothing (picked from a list); saved: the whole text.
   recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length);
 }
@@ -216,6 +219,20 @@ const imageUrl = (e: Entry) => storedImageUrl(`history-${e.id}.png`);
 async function pinEntry(e: Entry) {
   await invoke("history_pin", { id: e.id, pinned: !e.pinned });
   await loadHistory();
+}
+
+/** Image entry → editor, to annotate it. */
+async function openInEditor(e: Entry) {
+  if (e.kind !== "image") return;
+  close(false);
+  await invoke("history_open_editor", { id: e.id });
+}
+
+/** Text entry → new snippet in the snippets window. */
+async function saveAsSnippet(e: Entry) {
+  if (e.kind !== "text") return;
+  close(false);
+  await invoke("new_snippet_from_text", { text: e.text });
 }
 
 async function deleteEntry(e: Entry) {
@@ -387,6 +404,8 @@ function updateSelection() {
   if (isEntry(item)) {
     $("preview-title").textContent = when(item.time);
     $("pin").textContent = item.pinned ? "Lösen" : "Anheften";
+    $("open-editor").hidden = item.kind !== "image";
+    $("to-snippet").hidden = item.kind !== "text";
     if (item.kind === "image") {
       const img = document.createElement("img");
       img.src = imageUrl(item);
@@ -398,9 +417,11 @@ function updateSelection() {
     return;
   }
   $("preview-title").textContent = `${item.folder}${item.uses ? ` · ${item.uses}× verwendet` : ""}`;
-  for (const part of render(item.snippet.text, item.snippet.vars).split(/(\[\[[^[\]\n]+\]\])/g)) {
+  for (const part of render(item.snippet.text, item.snippet.vars).split(/(\[\[[^[\]\n]+\]\]|\$\|\$)/g)) {
     const field = /^\[\[([^[\]\n]+)\]\]$/.exec(part);
-    if (field) {
+    if (part === CURSOR_MARK) {
+      preview.append(cursorMark());
+    } else if (field) {
       const mark = document.createElement("mark");
       mark.textContent = field[1].trim().replace(/_/g, " ");
       preview.append(mark);
@@ -461,6 +482,12 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && e.key.toLowerCase() === "p" && item && isEntry(item)) {
     e.preventDefault();
     void pinEntry(item);
+  } else if (mod && e.key.toLowerCase() === "o" && item && isEntry(item)) {
+    e.preventDefault();
+    void openInEditor(item);
+  } else if (mod && e.key.toLowerCase() === "s" && item && isEntry(item)) {
+    e.preventDefault();
+    void saveAsSnippet(item);
   } else if (mod && e.key === "Backspace" && item && isEntry(item)) {
     e.preventDefault();
     void deleteEntry(item);
@@ -475,6 +502,14 @@ document.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) =>
 $("pin").addEventListener("click", () => {
   const item = visible[selected];
   if (item && isEntry(item)) void pinEntry(item);
+});
+$("open-editor").addEventListener("click", () => {
+  const item = visible[selected];
+  if (item && isEntry(item)) void openInEditor(item);
+});
+$("to-snippet").addEventListener("click", () => {
+  const item = visible[selected];
+  if (item && isEntry(item)) void saveAsSnippet(item);
 });
 $("delete").addEventListener("click", () => {
   const item = visible[selected];

@@ -110,13 +110,19 @@ pub fn hide_picker(app: AppHandle, restore: bool) {
     }
 }
 
-/// Inserts `text` into the app that was active before the picker opened.
+/// Inserts `text` into the app that was active before the picker opened,
+/// then moves the cursor `back` characters to the left (`$|$`).
 /// Returns "pasted", or "clipboard" when it could only be copied.
 #[tauri::command]
-pub async fn insert_text(app: AppHandle, text: String) -> Result<&'static str, String> {
+pub async fn insert_text(
+    app: AppHandle,
+    text: String,
+    back: Option<usize>,
+) -> Result<&'static str, String> {
     hide(&app);
     let target = app.state::<PickerState>().target.lock().unwrap().take();
-    let outcome = tauri::async_runtime::spawn_blocking(move || paste::insert(&text, target))
+    let back = back.unwrap_or(0);
+    let outcome = tauri::async_runtime::spawn_blocking(move || paste::insert(&text, target, back))
         .await
         .map_err(|e| e.to_string())??;
     report(&app, outcome)

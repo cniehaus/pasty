@@ -549,6 +549,25 @@ pub async fn show_snippets(app: AppHandle) {
     show(&app);
 }
 
+/// Text waiting to become a new snippet in the snippets window.
+#[derive(Default)]
+pub struct NewSnippet(std::sync::Mutex<Option<String>>);
+
+/// Opens the snippets window with a new snippet holding `text` (e.g. from
+/// the clipboard history). The page takes it with [`take_new_snippet`] at
+/// start, or when told so by the event if it is open already.
+#[tauri::command]
+pub async fn new_snippet_from_text(app: AppHandle, text: String) {
+    *app.state::<NewSnippet>().0.lock().unwrap() = Some(text);
+    show(&app);
+    let _ = app.emit_to(WINDOW_LABEL, "new-snippet", ());
+}
+
+#[tauri::command]
+pub fn take_new_snippet(app: AppHandle) -> Option<String> {
+    app.state::<NewSnippet>().0.lock().unwrap().take()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
