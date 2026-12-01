@@ -17,10 +17,11 @@
         <div class="tabs" role="tablist" aria-label="Ansicht">
           <button role="tab" data-tab="snippets" title="Tab wechselt">Bausteine</button>
           <button role="tab" data-tab="history" title="Tab wechselt">Verlauf</button>
+          <button role="tab" data-tab="emoji" title="Tab wechselt">Emoji</button>
         </div>
         <kbd>esc</kbd>
       </div>
-      <div class="body">
+      <div class="body" id="body">
         <div id="list" class="list" role="listbox" aria-label="Bausteine"></div>
         <div class="preview">
           <div class="preview-head">
@@ -33,10 +34,19 @@
           <div id="preview" class="preview-text"></div>
         </div>
       </div>
+      <div class="emoji-view" id="emoji-view" hidden>
+        <div id="emoji-grid" class="emoji-grid" role="listbox" aria-label="Emojis"></div>
+        <div class="emoji-bar">
+          <span id="emoji-big" class="emoji-big"></span>
+          <span id="emoji-name" class="emoji-name"></span>
+          <span id="emoji-collected" class="emoji-collected"></span>
+        </div>
+      </div>
       <footer>
         <span><kbd>↑</kbd><kbd>↓</kbd> auswählen</span>
         <span><kbd>↩</kbd> einfügen</span>
-        <span><kbd>⇥</kbd> Bausteine/Verlauf</span>
+        <span id="collect-hint" hidden><kbd>⇧↩</kbd> sammeln</span>
+        <span><kbd>⇥</kbd> oder <kbd id="tab-keys"></kbd> Reiter</span>
         <span class="spacer"></span>
         <button id="manage" class="link">Bausteine verwalten …</button>
       </footer>

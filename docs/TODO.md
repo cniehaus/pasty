@@ -52,9 +52,11 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [ ] **Clipboard-Verlauf** (Texte und Bilder, auch Screenshots aus Pasta) – Speicherung auf der Platte mit Ablaufdatum (Entscheidung 29.11.2026)
   - [x] Schritt 2: Verlauf im Hintergrund (Passwort-Manager überspringen, abschaltbar, Dauer/Anzahl einstellbar)
   - [ ] Einzelne Programme vom Verlauf ausschließen
-  - [x] Schritt 3: Reiter „Verlauf“ im Suchfenster, eigenes Tastenkürzel (⌘⇧V), Anheften, Löschen
+  - [x] Schritt 3: Reiter „Verlauf“ im Suchfenster, Suchfenster-Kürzel + V, Anheften, Löschen
   - [ ] Schritt 4: Eintrag als Baustein speichern, Bilder im Editor öffnen
 - [ ] Einfüge-Palette um gespeicherte Bilder und Verlauf erweitern
+- [x] **Emoji** im Suchfenster (eigener Reiter, Suchfenster-Kürzel + E, deutsche Suche, meistgenutzte zuerst, mehrere sammeln mit ⇧↩)
+  - [ ] Hautfarben (bisher immer die Standardform)
 
 ## Vertretungsplan-Mails
 

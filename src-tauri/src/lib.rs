@@ -175,6 +175,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let editor_item = MenuItem::with_id(app, "editor", "Editor öffnen", true, None::<&str>)?;
     let picker_item = shortcut_item(app, "picker", "Baustein einfügen …", Action::Picker)?;
     let history_item = shortcut_item(app, "history", "Zwischenablage-Verlauf …", Action::History)?;
+    let emoji_item = shortcut_item(app, "emoji", "Emoji einfügen …", Action::Emoji)?;
     let snippets_item = MenuItem::with_id(app, "snippets", "Textbausteine …", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Einstellungen …", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "about", "Über Pasta …", true, None::<&str>)?;
@@ -195,6 +196,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &separator,
             &picker_item,
             &history_item,
+            &emoji_item,
             &snippets_item,
             &settings_item,
             &about,
@@ -232,6 +234,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "editor" => editor::show(app),
             "picker" => picker::show(app),
             "history" => picker::show_history(app),
+            "emoji" => picker::show_emoji(app),
             "snippets" => snippets::show(app),
             "settings" => settings::show(app),
             "about" => notice::about(app),

@@ -1,4 +1,4 @@
-//! Picker window: a global shortcut (Cmd+Shift+Space / Ctrl+Shift+Space)
+//! Picker window: a global shortcut (Cmd+Shift+Space / Ctrl+Alt+Space by default)
 //! opens a small search window over the current app; Enter inserts the
 //! chosen snippet into that app (see [`crate::paste`]).
 
@@ -51,6 +51,11 @@ pub fn show(app: &AppHandle) {
 /// Opens the picker on the clipboard history.
 pub fn show_history(app: &AppHandle) {
     show_tab(app, "history");
+}
+
+/// Opens the picker on the emojis.
+pub fn show_emoji(app: &AppHandle) {
+    show_tab(app, "emoji");
 }
 
 fn show_tab(app: &AppHandle, tab: &str) {

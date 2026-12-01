@@ -105,6 +105,7 @@ const SHORTCUT_TITLES: Record<ShortcutAction, string> = {
   fullScreen: "Ganzen Bildschirm aufnehmen",
   picker: "Baustein einfügen",
   history: "Zwischenablage-Verlauf",
+  emoji: "Emoji einfügen",
 };
 /** Stops the recording that is in progress, if any. */
 let stopRecording: (() => void) | null = null;

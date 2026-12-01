@@ -20,14 +20,16 @@ pub enum Action {
     FullScreen,
     Picker,
     History,
+    Emoji,
 }
 
 impl Action {
-    pub const ALL: [Action; 4] = [
+    pub const ALL: [Action; 5] = [
         Action::Capture,
         Action::FullScreen,
         Action::Picker,
         Action::History,
+        Action::Emoji,
     ];
 
     pub fn title(self) -> &'static str {
@@ -36,6 +38,7 @@ impl Action {
             Action::FullScreen => "Ganzen Bildschirm aufnehmen",
             Action::Picker => "Baustein einfügen",
             Action::History => "Zwischenablage-Verlauf",
+            Action::Emoji => "Emoji einfügen",
         }
     }
 
@@ -45,6 +48,7 @@ impl Action {
             Action::FullScreen => crate::overlay::capture_full_screen(app),
             Action::Picker => crate::picker::show(app),
             Action::History => crate::picker::show_history(app),
+            Action::Emoji => crate::picker::show_emoji(app),
         }
     }
 }
@@ -57,6 +61,7 @@ pub struct Shortcuts {
     pub full_screen: String,
     pub picker: String,
     pub history: String,
+    pub emoji: String,
 }
 
 impl Default for Shortcuts {
@@ -65,8 +70,19 @@ impl Default for Shortcuts {
             // Cmd+Shift+3/4/5 are taken by macOS.
             capture: "CmdOrCtrl+Shift+2".into(),
             full_screen: "CmdOrCtrl+Shift+1".into(),
-            picker: "CmdOrCtrl+Shift+Space".into(),
-            history: "CmdOrCtrl+Shift+V".into(),
+            // Ctrl+Shift+Space is Word's non-breaking space on Windows;
+            // Ctrl+Alt (= AltGr) + Space types nothing on German layouts.
+            picker: if cfg!(target_os = "macos") {
+                "CmdOrCtrl+Shift+Space"
+            } else {
+                "Ctrl+Alt+Space"
+            }
+            .into(),
+            // Off by default: reached with the picker shortcut's modifiers
+            // plus V or E (picker.ts); Cmd/Ctrl+Shift+V is "paste as plain
+            // text" in many apps, Cmd+Shift+. shows hidden files in Finder.
+            history: String::new(),
+            emoji: String::new(),
         }
     }
 }
@@ -78,6 +94,7 @@ impl Shortcuts {
             Action::FullScreen => &self.full_screen,
             Action::Picker => &self.picker,
             Action::History => &self.history,
+            Action::Emoji => &self.emoji,
         }
     }
 
@@ -87,6 +104,7 @@ impl Shortcuts {
             Action::FullScreen => self.full_screen = accelerator,
             Action::Picker => self.picker = accelerator,
             Action::History => self.history = accelerator,
+            Action::Emoji => self.emoji = accelerator,
         }
     }
 }
@@ -265,10 +283,17 @@ pub fn display(accelerator: &str) -> String {
             match modifier {
                 Some(m) => m.to_string(),
                 None if upper == "SPACE" => "Leertaste".into(),
-                None => upper
-                    .trim_start_matches("DIGIT")
-                    .trim_start_matches("KEY")
-                    .to_string(),
+                None => match upper.as_str() {
+                    "PERIOD" => ".".into(),
+                    "COMMA" => ",".into(),
+                    "MINUS" => "-".into(),
+                    "SLASH" => "/".into(),
+                    "SEMICOLON" => ";".into(),
+                    _ => upper
+                        .trim_start_matches("DIGIT")
+                        .trim_start_matches("KEY")
+                        .to_string(),
+                },
             }
         })
         .collect();
@@ -295,13 +320,17 @@ mod tests {
         assert!(display("Alt+KeyK").ends_with('K'));
         assert!(display("CmdOrCtrl+Shift+Digit1").ends_with('1'));
         assert_eq!(display(""), "–");
+        assert!(display("CmdOrCtrl+Shift+Period").ends_with('.'));
     }
 
     #[test]
     fn defaults_parse() {
         let d = Shortcuts::default();
         for action in Action::ALL {
-            assert!(parse(d.get(action)).is_ok());
+            let accelerator = d.get(action);
+            // Empty = off by default.
+            assert!(accelerator.is_empty() || parse(accelerator).is_ok());
         }
+        assert!(parse("Ctrl+Alt+Space").is_ok());
     }
 }

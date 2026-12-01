@@ -1,18 +1,28 @@
 // Global shortcuts as accelerator strings ("CmdOrCtrl+Shift+2"), shared
 // with Rust (shortcuts.rs): showing them and recording new ones.
 
-export type ShortcutAction = "capture" | "fullScreen" | "picker" | "history";
+export type ShortcutAction = "capture" | "fullScreen" | "picker" | "history" | "emoji";
 
 export type Shortcuts = Record<ShortcutAction, string>;
 
+const IS_MAC = navigator.userAgent.includes("Mac");
+
+/** Same as `Shortcuts::default()` in shortcuts.rs. */
 export const SHORTCUT_DEFAULTS: Shortcuts = {
   capture: "CmdOrCtrl+Shift+2",
   fullScreen: "CmdOrCtrl+Shift+1",
-  picker: "CmdOrCtrl+Shift+Space",
-  history: "CmdOrCtrl+Shift+V",
+  picker: IS_MAC ? "CmdOrCtrl+Shift+Space" : "Ctrl+Alt+Space",
+  // Off: reached from the picker (its modifiers + V or E).
+  history: "",
+  emoji: "",
 };
 
-const IS_MAC = navigator.userAgent.includes("Mac");
+/** Modifiers of an accelerator for display ("⌘⇧", "Strg+Alt+"). */
+export function formatModifiers(accelerator: string): string {
+  const mods = accelerator.split("+").slice(0, -1).join("+");
+  if (!mods) return "";
+  return formatShortcut(`${mods}+X`).slice(0, -1);
+}
 
 /** "⌘⇧2" on macOS, "Strg+Umschalt+2" on Windows; "Aus" when empty. */
 export function formatShortcut(accelerator: string): string {
@@ -36,6 +46,16 @@ export function formatShortcut(accelerator: string): string {
         return IS_MAC ? "⇧" : "Umschalt";
       case "SPACE":
         return "Leertaste";
+      case "PERIOD":
+        return ".";
+      case "COMMA":
+        return ",";
+      case "MINUS":
+        return "-";
+      case "SLASH":
+        return "/";
+      case "SEMICOLON":
+        return ";";
       default:
         return token.replace(/^(Key|Digit)/, "").replace(/^Arrow/, "Pfeil ");
     }

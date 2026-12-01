@@ -2,12 +2,15 @@
 // - "Bausteine": search a snippet, Enter inserts it into the app that was
 //   active before (see picker.rs / paste.rs). Most used snippets come first.
 // - "Verlauf": the clipboard history (history.rs); Enter pastes an entry.
+// - "Emoji": all emojis, most used first (see picker-emoji.ts).
 // The page also inserts snippets for triggers typed anywhere ("expand").
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { askFields } from "./fields-dialog";
+import { SHORTCUT_DEFAULTS, formatModifiers } from "./shortcut-format";
+import { emojiKey, loadEmojis, renderEmojis, resetEmojis } from "./picker-emoji";
 import { storedImageUrl } from "./images";
 import {
   type Snippet,
@@ -27,7 +30,15 @@ import {
   useProfile,
 } from "./snippet-model";
 
-type Tab = "snippets" | "history";
+type Tab = "snippets" | "history" | "emoji";
+const TABS: Tab[] = ["snippets", "history", "emoji"];
+/** With modifiers held (as in the picker shortcut): letter → tab. */
+const TAB_KEYS: Record<string, Tab> = { KeyB: "snippets", KeyV: "history", KeyE: "emoji" };
+const PLACEHOLDERS: Record<Tab, string> = {
+  snippets: "Baustein suchen …",
+  history: "Verlauf durchsuchen …",
+  emoji: "Emoji suchen … (z. B. daumen, herz, lachen)",
+};
 
 /** Built-in action: Untis substitution table on the clipboard → overview. */
 interface Special {
@@ -76,6 +87,7 @@ async function load() {
     invoke<{ key: string; count: number }[]>("get_stats", { since: null }),
     useProfile(),
   ]);
+  showTabHint(library.settings.shortcuts?.picker ?? SHORTCUT_DEFAULTS.picker);
   const uses = new Map(stats.map((s) => [s.key, s.count]));
   const folderName = (id: string) => library.folders.find((f) => f.id === id)?.name ?? "";
   const toChoice = (snippet: Snippet, folder: string): Choice => {
@@ -214,6 +226,22 @@ async function deleteEntry(e: Entry) {
   updateSelection();
 }
 
+/** Footer hint for switching tabs, e.g. "⌘⇧ + B/V/E". */
+function showTabHint(pickerShortcut: string) {
+  const mods = formatModifiers(pickerShortcut) || formatModifiers(SHORTCUT_DEFAULTS.picker);
+  $("tab-keys").textContent = `${mods}B/V/E`;
+}
+
+/**
+ * Cmd/Ctrl together with Shift or Alt plus B, V or E switches the tab, so
+ * holding the picker shortcut's modifiers and pressing a letter goes
+ * straight to Bausteine, Verlauf or Emoji. Plain letters stay search text.
+ */
+function tabKey(e: KeyboardEvent): Tab | null {
+  if (!(e.metaKey || e.ctrlKey) || !(e.shiftKey || e.altKey)) return null;
+  return TAB_KEYS[e.code] ?? null;
+}
+
 // ---------------------------------------------------------------- list ---
 
 const isEntry = (item: Choice | Entry | Special): item is Entry => "kind" in item;
@@ -221,7 +249,10 @@ const isSpecial = (item: Choice | Entry | Special): item is Special => "special"
 
 function setTab(next: Tab) {
   tab = next;
-  search.placeholder = tab === "history" ? "Verlauf durchsuchen …" : "Baustein suchen …";
+  search.placeholder = PLACEHOLDERS[tab];
+  $("body").hidden = tab === "emoji";
+  $("emoji-view").hidden = tab !== "emoji";
+  $("collect-hint").hidden = tab !== "emoji";
   document.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) =>
     b.setAttribute("aria-selected", String(b.dataset.tab === tab)),
   );
@@ -231,6 +262,14 @@ function setTab(next: Tab) {
 
 function filter() {
   const q = search.value.trim().toLowerCase();
+  if (tab === "emoji") {
+    renderEmojis(q);
+    // First use: show the table once it is loaded.
+    void loadEmojis().then(() => {
+      if (tab === "emoji" && search.value.trim().toLowerCase() === q) renderEmojis(q);
+    });
+    return;
+  }
   if (tab === "history") {
     visible = q ? entries.filter((e) => e.kind === "text" && e.text.toLowerCase().includes(q)) : entries;
   } else if (!q) {
@@ -401,9 +440,16 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
     close();
+  } else if (tabKey(e)) {
+    // Also keeps Ctrl+Alt+E (AltGr+E) from typing "€".
+    e.preventDefault();
+    setTab(tabKey(e)!);
   } else if (e.key === "Tab") {
     e.preventDefault();
-    setTab(tab === "snippets" ? "history" : "snippets");
+    const step = e.shiftKey ? TABS.length - 1 : 1;
+    setTab(TABS[(TABS.indexOf(tab) + step) % TABS.length]);
+  } else if (tab === "emoji") {
+    if (emojiKey(e, !search.value)) e.preventDefault();
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     const step = e.key === "ArrowDown" ? 1 : -1;
@@ -453,7 +499,8 @@ void listen("history-changed", () => void loadHistory());
 
 void listen<Tab>("picker-shown", (e) => {
   search.value = "";
-  setTab(e.payload === "history" ? "history" : "snippets");
+  resetEmojis();
+  setTab(TABS.includes(e.payload) ? e.payload : "snippets");
   search.focus();
   void load();
   void loadHistory();
