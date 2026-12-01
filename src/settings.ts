@@ -300,6 +300,7 @@ async function init() {
   $<HTMLButtonElement>("copy-to-shared").disabled = !settings.sharedFolder.trim();
   $<HTMLInputElement>("expand-enabled").checked = settings.expandEnabled;
   $<HTMLInputElement>("stats-enabled").checked = settings.statsEnabled;
+  $<HTMLInputElement>("debug-mode").checked = settings.debugMode;
   setupHistory();
 
   $("pick-folder").addEventListener("click", () => void pickSharedFolder());
@@ -316,6 +317,10 @@ async function init() {
   });
   $<HTMLInputElement>("stats-enabled").addEventListener("change", (e) => {
     settings.statsEnabled = (e.target as HTMLInputElement).checked;
+    void save();
+  });
+  $<HTMLInputElement>("debug-mode").addEventListener("change", (e) => {
+    settings.debugMode = (e.target as HTMLInputElement).checked;
     void save();
   });
 

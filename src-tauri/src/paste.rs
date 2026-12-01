@@ -73,8 +73,10 @@ fn paste(content: Content, target: Option<Target>, restore: bool) -> Result<Outc
 
     if !can_send_keys(true) {
         // Leave it on the clipboard; the user pastes it.
+        log::debug!("paste: no permission to send keys, left on the clipboard");
         return Ok(Outcome::OnClipboard);
     }
+    log::debug!("paste: into {target:?}, restore clipboard: {restore}");
     if let Some(target) = target {
         activate(target);
     }

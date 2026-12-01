@@ -204,6 +204,7 @@ fn on_key(app: &AppHandle, key: Key) {
     thread::spawn(move || {
         crate::picker::remember_target(&app);
         let count = hit.trigger.chars().count() + usize::from(hit.separator.is_some());
+        log::debug!("trigger typed ({} chars)", hit.trigger.chars().count());
         crate::paste::send_backspaces(count);
         thread::sleep(Duration::from_millis(40));
         let _ = app.emit_to("picker", EXPAND_EVENT, &hit);

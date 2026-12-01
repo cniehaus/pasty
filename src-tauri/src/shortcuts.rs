@@ -126,6 +126,7 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut) {
         .find(|(s, _)| s == shortcut)
         .map(|(_, a)| *a);
     if let Some(action) = action {
+        log::debug!("shortcut: {}", action.title());
         action.run(app);
     }
 }

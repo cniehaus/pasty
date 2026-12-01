@@ -30,7 +30,7 @@ use tauri::{
     AppHandle, Manager, RunEvent,
     http::{Response, StatusCode, header},
     image::Image,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
@@ -149,63 +149,72 @@ fn shortcut_item(
     MenuItem::with_id(app, id, text, true, None::<&str>)
 }
 
+/// Greyed-out entry that titles the entries below it.
+fn heading(app: &AppHandle, text: &str) -> tauri::Result<MenuItem<tauri::Wry>> {
+    MenuItem::new(app, text, false, None::<&str>)
+}
+
+fn item(app: &AppHandle, id: &str, text: &str) -> tauri::Result<MenuItem<tauri::Wry>> {
+    MenuItem::with_id(app, id, text, true, None::<&str>)
+}
+
+/// The tray menu, in sections. The debug mode (settings) adds the
+/// troubleshooting entries.
 fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let capture = shortcut_item(app, "capture", "Bereich aufnehmen", Action::Capture)?;
-    let full_screen = shortcut_item(
+    let menu = Menu::new(app)?;
+    let separator = || PredefinedMenuItem::separator(app);
+
+    menu.append(&heading(app, "Bildschirmfotos")?)?;
+    menu.append(&shortcut_item(
+        app,
+        "capture",
+        "Bereich aufnehmen",
+        Action::Capture,
+    )?)?;
+    menu.append(&shortcut_item(
         app,
         "full-screen",
         "Ganzen Bildschirm aufnehmen",
         Action::FullScreen,
-    )?;
-    let window_item = MenuItem::with_id(app, "window", "Fenster aufnehmen", true, None::<&str>)?;
-    let delay_3 = MenuItem::with_id(
+    )?)?;
+    let delayed = Submenu::with_items(
         app,
-        "capture-3s",
-        "Bereich aufnehmen in 3 s",
+        "Mit Verzögerung",
         true,
-        None::<&str>,
-    )?;
-    let delay_10 = MenuItem::with_id(
-        app,
-        "capture-10s",
-        "Bereich aufnehmen in 10 s",
-        true,
-        None::<&str>,
-    )?;
-    let editor_item = MenuItem::with_id(app, "editor", "Editor öffnen", true, None::<&str>)?;
-    let picker_item = shortcut_item(app, "picker", "Baustein einfügen …", Action::Picker)?;
-    let history_item = shortcut_item(app, "history", "Zwischenablage-Verlauf …", Action::History)?;
-    let emoji_item = shortcut_item(app, "emoji", "Emoji einfügen …", Action::Emoji)?;
-    let snippets_item = MenuItem::with_id(app, "snippets", "Textbausteine …", true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "settings", "Einstellungen …", true, None::<&str>)?;
-    let about = MenuItem::with_id(app, "about", "Über Pasta …", true, None::<&str>)?;
-    let logs = MenuItem::with_id(app, "logs", "Protokoll öffnen", true, None::<&str>)?;
-    let restart = MenuItem::with_id(app, "restart", "Pasta neu starten", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Pasta beenden", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let separator2 = PredefinedMenuItem::separator(app)?;
-    Menu::with_items(
-        app,
         &[
-            &capture,
-            &full_screen,
-            &window_item,
-            &delay_3,
-            &delay_10,
-            &editor_item,
-            &separator,
-            &picker_item,
-            &history_item,
-            &emoji_item,
-            &snippets_item,
-            &settings_item,
-            &about,
-            &logs,
-            &restart,
-            &separator2,
-            &quit,
+            &item(app, "capture-3s", "In 3 Sekunden")?,
+            &item(app, "capture-10s", "In 10 Sekunden")?,
         ],
-    )
+    )?;
+    menu.append(&delayed)?;
+    menu.append(&item(app, "editor", "Editor öffnen")?)?;
+
+    menu.append(&separator()?)?;
+    menu.append(&heading(app, "Einfügen")?)?;
+    menu.append(&shortcut_item(app, "picker", "Baustein …", Action::Picker)?)?;
+    menu.append(&shortcut_item(
+        app,
+        "history",
+        "Aus dem Verlauf …",
+        Action::History,
+    )?)?;
+    menu.append(&shortcut_item(app, "emoji", "Emoji …", Action::Emoji)?)?;
+    menu.append(&item(app, "snippets", "Textbausteine verwalten …")?)?;
+
+    menu.append(&separator()?)?;
+    menu.append(&item(app, "settings", "Einstellungen …")?)?;
+    menu.append(&item(app, "about", "Über Pasta …")?)?;
+
+    if settings::load(app).debug_mode {
+        menu.append(&separator()?)?;
+        menu.append(&heading(app, "Fehlersuche")?)?;
+        menu.append(&item(app, "logs", "Protokoll öffnen")?)?;
+        menu.append(&item(app, "restart", "Pasta neu starten")?)?;
+    }
+
+    menu.append(&separator()?)?;
+    menu.append(&item(app, "quit", "Pasta beenden")?)?;
+    Ok(menu)
 }
 
 /// Shows changed shortcuts in the tray menu.
@@ -227,8 +236,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "capture" => start_capture(app),
             "full-screen" => overlay::capture_full_screen(app),
-            // Same overlay: hovering highlights a window, a click takes it.
-            "window" => start_capture(app),
             "capture-3s" => overlay::start_after(app, 3),
             "capture-10s" => overlay::start_after(app, 10),
             "editor" => editor::show(app),
@@ -339,7 +346,10 @@ pub fn run() {
         ])
         .plugin(
             tauri_plugin_log::Builder::new()
+                // Pasta's own debug messages only in debug mode (see
+                // settings::apply_debug_mode); other crates stay at Info.
                 .level(log::LevelFilter::Info)
+                .level_for("pasta_lib", log::LevelFilter::Debug)
                 // Local time in the log (the default is UTC).
                 .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
                 // Harmless: names of elevated processes can't be read.
@@ -364,6 +374,11 @@ pub fn run() {
 
             log::info!("Pasta {} started", app.package_info().version);
             build_tray(app.handle())?;
+            if settings::load(app.handle()).debug_mode {
+                settings::apply_debug_mode(app.handle(), true);
+            } else {
+                log::set_max_level(log::LevelFilter::Info);
+            }
             #[cfg(target_os = "macos")]
             build_app_menu(app.handle())?;
             welcome(app.handle());

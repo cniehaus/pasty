@@ -23,6 +23,7 @@ import {
   useProfile,
   render as renderSnippet,
   resolveForStamp,
+  getSettings,
   showSettings,
   showSnippets,
   snippetLabel,
@@ -912,6 +913,12 @@ function setupHelpMenu() {
     snippets: () => void showSnippets(),
     settings: () => void showSettings(),
   };
+
+  // "Protokoll öffnen" only in debug mode.
+  const logs = menu.querySelector<HTMLElement>('[data-help="logs"]')!;
+  const showDebug = () => void getSettings().then((s) => (logs.hidden = !s.debugMode)).catch(() => {});
+  showDebug();
+  void listen("settings-changed", showDebug);
 
   button.addEventListener("click", () => setOpen(menu.hasAttribute("hidden")));
   menu.querySelectorAll<HTMLButtonElement>("[data-help]").forEach((item) =>

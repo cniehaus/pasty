@@ -65,6 +65,7 @@ let library: Library = {
     statsEnabled: true,
     expandEnabled: true,
     shortcuts: { ...SHORTCUT_DEFAULTS },
+    debugMode: false,
     historyEnabled: true,
     historyDays: 7,
     historyMax: 200,

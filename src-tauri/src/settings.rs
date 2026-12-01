@@ -41,6 +41,10 @@ pub struct Settings {
     /// At most this many entries (pinned ones don't count).
     #[serde(default = "history_max")]
     pub history_max: u32,
+    /// Troubleshooting: detailed log, "Protokoll öffnen" and "Pasta neu
+    /// starten" in the menus.
+    #[serde(default)]
+    pub debug_mode: bool,
 }
 
 fn history_days() -> u32 {
@@ -65,6 +69,7 @@ impl Default for Settings {
             history_enabled: true,
             history_days: history_days(),
             history_max: history_max(),
+            debug_mode: false,
             welcome_shown: false,
             shortcuts: Default::default(),
         }
@@ -106,9 +111,24 @@ pub fn update_settings(app: AppHandle, settings: Settings) -> Result<(), String>
         welcome_shown: current.welcome_shown,
         ..settings
     };
+    let debug_changed = settings.debug_mode != current.debug_mode;
     save(&app, &settings)?;
+    if debug_changed {
+        apply_debug_mode(&app, settings.debug_mode);
+    }
     let _ = app.emit(CHANGED_EVENT, ());
     Ok(())
+}
+
+/// Sets the log detail and shows or hides the troubleshooting entries.
+pub fn apply_debug_mode(app: &AppHandle, on: bool) {
+    log::set_max_level(if on {
+        log::LevelFilter::Debug
+    } else {
+        log::LevelFilter::Info
+    });
+    log::info!("debug mode {}", if on { "on" } else { "off" });
+    crate::refresh_tray_menu(app);
 }
 
 /// Opens (or focuses) the settings window.

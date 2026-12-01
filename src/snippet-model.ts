@@ -135,6 +135,8 @@ export interface Settings {
   historyEnabled: boolean;
   historyDays: number;
   historyMax: number;
+  /** Troubleshooting: detailed log, log and restart entries in menus. */
+  debugMode: boolean;
 }
 
 export interface Library {

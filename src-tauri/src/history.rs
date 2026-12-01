@@ -236,6 +236,7 @@ fn record(app: &AppHandle) {
         }
         entries.insert(0, entry);
     }
+    log::debug!("history: {:?} entry recorded", entries[0].kind);
     prune(app, &mut entries);
     save(app, &entries);
 }
