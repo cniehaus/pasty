@@ -137,6 +137,14 @@ export interface Settings {
   historyMax: number;
   /** Troubleshooting: detailed log, log and restart entries in menus. */
   debugMode: boolean;
+  /** Apps whose copies are not recorded in the history. */
+  historyExcluded: AppInfo[];
+}
+
+/** A running app (apps.rs): bundle id on macOS, program name on Windows. */
+export interface AppInfo {
+  id: string;
+  name: string;
 }
 
 export interface Library {

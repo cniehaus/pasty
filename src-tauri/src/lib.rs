@@ -6,7 +6,9 @@
 //! Pasta has no main window. It lives in the menu bar (macOS) or the
 //! notification area of the taskbar (Windows).
 
+mod apps;
 mod capture;
+mod dock;
 mod editor;
 mod espanso;
 mod expander;
@@ -323,6 +325,7 @@ pub fn run() {
             history::history_pin,
             history::history_delete,
             history::history_open_editor,
+            apps::running_apps,
             history::history_clear,
             untis::untis_overview,
             snippets::get_library,
@@ -398,7 +401,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to build Pasta");
 
-    // `_app` is only used on macOS (Reopen).
+    // `_app` is used on macOS only (Reopen, Dock icon).
     app.run(|_app, event| match event {
         // Keep running in the background when the last window (e.g. the
         // editor) is closed. Only an explicit exit (tray "quit") ends the app.
@@ -418,6 +421,12 @@ pub fn run() {
                 shortcuts::display(&shortcuts::current(_app, Action::Capture))
             ),
         ),
+        // Last regular window closed: back to the menu bar only.
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } => dock::update(_app, Some(&label)),
         _ => {}
     });
 }

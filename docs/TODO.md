@@ -24,7 +24,7 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [x] Arbeitsfläche wächst mit, wenn etwas über den Bildrand ragt
 - [ ] Stempel optional mit dem **Zeitpunkt der Aufnahme** statt „jetzt“
 - [ ] **Texterkennung (OCR)**: Text im Bildschirmfoto markieren/kopieren, automatisch schwärzen – Bedarf klären
-- [ ] macOS: Während der Editor offen ist, Dock-Symbol und eigene Menüleiste
+- [x] macOS: Während der Editor offen ist, Dock-Symbol und eigene Menüleiste
       (Über Pasta, Bearbeiten, Fenster) und Erreichbarkeit per ⌘-Tab
 - [ ] **Scrollende Aufnahme** – bewusst zuletzt (am aufwändigsten)
 
@@ -51,7 +51,7 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [ ] Baustein mit **Bildschirmfoto** (Text und beschriftetes Bild in einem Schritt)
 - [ ] **Clipboard-Verlauf** (Texte und Bilder, auch Screenshots aus Pasta) – Speicherung auf der Platte mit Ablaufdatum (Entscheidung 29.11.2026)
   - [x] Schritt 2: Verlauf im Hintergrund (Passwort-Manager überspringen, abschaltbar, Dauer/Anzahl einstellbar)
-  - [ ] Einzelne Programme vom Verlauf ausschließen
+  - [x] Einzelne Programme vom Verlauf ausschließen (Einstellungen; Programm, das beim Kopieren vorne ist)
   - [x] Schritt 3: Reiter „Verlauf“ im Suchfenster, Suchfenster-Kürzel + V, Anheften, Löschen
   - [x] Schritt 4: Eintrag als Baustein speichern (⌘S), Bilder im Editor öffnen (⌘O)
 - [ ] Einfüge-Palette um gespeicherte Bilder und Verlauf erweitern

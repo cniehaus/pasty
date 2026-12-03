@@ -520,9 +520,18 @@ $("manage").addEventListener("click", () => {
   void showSnippets();
 });
 
-// Clicking elsewhere closes the picker, like Spotlight.
+// Clicking elsewhere closes the picker, like Spotlight. Without the focus,
+// no text field may keep it: a blinking caret makes WebKit redraw the
+// hidden window all the time (high energy use).
+let lastFocused: HTMLElement | null = null;
 void getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-  if (!focused && !busy) close(false);
+  if (focused) {
+    (lastFocused ?? search).focus();
+    return;
+  }
+  lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  lastFocused?.blur();
+  if (!busy) close(false);
 });
 
 void listen<{ trigger: string; separator: string | null }>("expand", (e) =>
@@ -543,6 +552,5 @@ void listen<Tab>("picker-shown", (e) => {
 });
 
 setTab("snippets");
-search.focus();
 void load();
 void loadHistory();

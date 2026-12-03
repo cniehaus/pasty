@@ -164,7 +164,16 @@ fn watch(app: AppHandle) {
         if SUPPRESS.load(Ordering::SeqCst) || platform::is_concealed() {
             continue;
         }
-        if !crate::settings::load(&app).history_enabled {
+        let settings = crate::settings::load(&app);
+        if !settings.history_enabled {
+            continue;
+        }
+        // Copied in an excluded app (the one in front when it changed).
+        if !settings.history_excluded.is_empty()
+            && let Some(source) = crate::apps::frontmost()
+            && settings.history_excluded.iter().any(|a| a.id == source.id)
+        {
+            log::debug!("history: copy in excluded app {}", source.name);
             continue;
         }
         record(&app);

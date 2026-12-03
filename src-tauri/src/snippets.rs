@@ -535,6 +535,7 @@ pub fn show(app: &AppHandle) {
             .build();
     match built {
         Ok(window) => {
+            crate::dock::update(app, None);
             crate::notice::bring_to_front(app);
             let _ = window.set_focus();
         }

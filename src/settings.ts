@@ -11,6 +11,7 @@ import {
   shortcutFromEvent,
 } from "./shortcut-format";
 import {
+  type AppInfo,
   type Settings,
   type Var,
   PROFILE_FIELDS,
@@ -259,6 +260,7 @@ function setupHistory() {
     settings.historyMax = number(max, 10, 2000, 200);
     void save();
   });
+  void setupExcluded();
   // Asks once more: the button turns into "Wirklich löschen?".
   const clear = $<HTMLButtonElement>("history-clear");
   clear.addEventListener("click", () => {
@@ -275,6 +277,59 @@ function setupHistory() {
     clear.textContent = "Verlauf löschen";
     void invoke("history_clear").then(() => ($("history-status").textContent = "Gelöscht (angeheftete Einträge bleiben)."));
   });
+}
+
+/** Apps whose copies the history leaves out. */
+async function setupExcluded() {
+  const list = $("history-excluded");
+  const choice = $<HTMLSelectElement>("excluded-choice");
+  const render = () => {
+    list.replaceChildren();
+    for (const app of settings.historyExcluded) {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = app.name;
+      const remove = document.createElement("button");
+      remove.className = "link";
+      remove.textContent = "Entfernen";
+      remove.addEventListener("click", () => {
+        settings.historyExcluded = settings.historyExcluded.filter((a) => a.id !== app.id);
+        render();
+        void save();
+      });
+      li.append(name, remove);
+      list.append(li);
+    }
+    if (!settings.historyExcluded.length) {
+      const li = document.createElement("li");
+      li.className = "none";
+      li.textContent = "Keine Programme ausgeschlossen.";
+      list.append(li);
+    }
+  };
+  const fillChoice = async () => {
+    const apps = await invoke<AppInfo[]>("running_apps");
+    const excluded = new Set(settings.historyExcluded.map((a) => a.id));
+    choice.replaceChildren();
+    const placeholder = new Option("Programm wählen …", "");
+    placeholder.disabled = true;
+    placeholder.selected = true;
+    choice.append(placeholder);
+    for (const app of apps.filter((a) => !excluded.has(a.id))) choice.append(new Option(app.name, app.id));
+    return apps;
+  };
+  let apps = await fillChoice();
+  // Apps started meanwhile show up when the list is opened again.
+  choice.addEventListener("focus", () => void fillChoice().then((a) => (apps = a)));
+  $("excluded-add").addEventListener("click", () => {
+    const app = apps.find((a) => a.id === choice.value);
+    if (!app) return;
+    settings.historyExcluded = [...settings.historyExcluded, app];
+    render();
+    void save();
+    void fillChoice().then((a) => (apps = a));
+  });
+  render();
 }
 
 // ---------------------------------------------------------------- init ---

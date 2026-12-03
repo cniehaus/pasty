@@ -41,6 +41,9 @@ pub struct Settings {
     /// At most this many entries (pinned ones don't count).
     #[serde(default = "history_max")]
     pub history_max: u32,
+    /// Apps whose copies are not recorded in the history.
+    #[serde(default)]
+    pub history_excluded: Vec<crate::apps::AppInfo>,
     /// Troubleshooting: detailed log, "Protokoll öffnen" and "Pasta neu
     /// starten" in the menus.
     #[serde(default)]
@@ -70,6 +73,7 @@ impl Default for Settings {
             history_days: history_days(),
             history_max: history_max(),
             debug_mode: false,
+            history_excluded: Vec::new(),
             welcome_shown: false,
             shortcuts: Default::default(),
         }
@@ -149,6 +153,7 @@ pub fn show(app: &AppHandle) {
             .build();
     match built {
         Ok(window) => {
+            crate::dock::update(app, None);
             crate::notice::bring_to_front(app);
             let _ = window.set_focus();
         }

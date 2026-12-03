@@ -60,6 +60,7 @@ fn create(app: &AppHandle) -> Result<(), String> {
         .center()
         .build()
         .map_err(|e| e.to_string())?;
+    crate::dock::update(app, None);
     focus(&window);
     Ok(())
 }
