@@ -24,6 +24,12 @@ export class History<T> {
     this.future = [];
   }
 
+  /** Changes the present without a new undo step (e.g. nudging on). */
+  amend(next: T): void {
+    this.current = next;
+    this.future = [];
+  }
+
   undo(): T {
     const previous = this.past.pop();
     if (previous !== undefined) {

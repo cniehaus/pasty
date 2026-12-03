@@ -31,6 +31,15 @@ pub fn open(app: &AppHandle, image: &RgbaImage) -> Result<(), String> {
     }
 }
 
+/// A new capture: shows it in the editor and adds it to the clipboard
+/// history (in the background, so the editor isn't kept waiting).
+pub fn open_capture(app: &AppHandle, image: &RgbaImage) -> Result<(), String> {
+    open(app, image)?;
+    let (app, image) = (app.clone(), image.clone());
+    std::thread::spawn(move || crate::history::add_capture(&app, &image));
+    Ok(())
+}
+
 /// Opens (or focuses) the editor with the recent captures.
 pub fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {

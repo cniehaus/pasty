@@ -134,7 +134,7 @@ geplant).
 
 ## Zwischenablage-Verlauf
 
-Pasta merkt sich kopierte Texte und Bilder (auch Screenshots aus Pasta), um sie über das Suchfenster wieder einzufügen: Reiter **Verlauf** (Suchfenster-Kürzel, dann bei gehaltenen Tasten V; ein eigenes globales Kürzel ist möglich, standardmäßig aus, weil ⌘⇧V/Strg+Umschalt+V in vielen Programmen „ohne Formatierung einfügen“ ist), Tab wechselt die Reiter. ↩ fügt ein (der Eintrag bleibt in der Zwischenablage), ⌘P heftet an, ⌘⌫ löscht, ⌘O öffnet ein Bild im Editor, ⌘S macht aus einem Text einen neuen Baustein (Bausteine-Fenster öffnet sich, Titel = Anfang der ersten Zeile).
+Pasta merkt sich kopierte Texte und Bilder und jede neue Aufnahme (unbearbeitet, gleich nach dem Aufnehmen), um sie über das Suchfenster wieder einzufügen: Reiter **Verlauf** (Suchfenster-Kürzel, dann bei gehaltenen Tasten V; ein eigenes globales Kürzel ist möglich, standardmäßig aus, weil ⌘⇧V/Strg+Umschalt+V in vielen Programmen „ohne Formatierung einfügen“ ist), Tab wechselt die Reiter. ↩ fügt ein (der Eintrag bleibt in der Zwischenablage), ⌘P heftet an, ⌘⌫ löscht, ⌘O öffnet ein Bild im Editor, ⌘S macht aus einem Text einen neuen Baustein (Bausteine-Fenster öffnet sich, Titel = Anfang der ersten Zeile).
 
 - **Erkennen:** Ein Hintergrund-Thread fragt zweimal pro Sekunde einen Änderungszähler ab (macOS `changeCount`, Windows `GetClipboardSequenceNumber`) und liest den Inhalt nur bei Änderungen.
 - **Programme ausschließen:** In den Einstellungen lassen sich Programme wählen (Liste der geöffneten Programme), deren Kopien nicht in den Verlauf kommen – maßgeblich ist das Programm, das beim Kopieren vorne ist (macOS: Bundle-ID, Windows: Programmbeschreibung). Code: `apps.rs`.

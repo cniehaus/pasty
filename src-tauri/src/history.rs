@@ -185,38 +185,56 @@ fn record(app: &AppHandle) {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
         return;
     };
-    let mut entry = Entry {
+    if let Ok(text) = clipboard.get_text()
+        && !text.trim().is_empty()
+    {
+        add(app, new_entry(Kind::Text, text), None);
+    } else if let Ok(image) = clipboard.get_image()
+        && image.width * image.height <= MAX_IMAGE_PIXELS
+        && let Some(rgba) =
+            image::RgbaImage::from_raw(image.width as u32, image.height as u32, image.bytes.into())
+    {
+        add_image(app, rgba);
+    }
+}
+
+/// Adds a new capture to the history, as if it had been copied (unless the
+/// history is switched off).
+pub fn add_capture(app: &AppHandle, image: &image::RgbaImage) {
+    if crate::settings::load(app).history_enabled {
+        add_image(app, image.clone());
+    }
+}
+
+fn new_entry(kind: Kind, text: String) -> Entry {
+    Entry {
         id: now() as u64,
-        kind: Kind::Text,
-        text: String::new(),
+        kind,
+        text,
         width: 0,
         height: 0,
         time: now(),
         pinned: false,
         hash: 0,
-    };
-    let mut png = None;
-    if let Ok(text) = clipboard.get_text()
-        && !text.trim().is_empty()
-    {
-        entry.text = text;
-    } else if let Ok(image) = clipboard.get_image()
-        && image.width * image.height <= MAX_IMAGE_PIXELS
-    {
-        let mut hasher = DefaultHasher::new();
-        image.bytes.hash(&mut hasher);
-        entry.kind = Kind::Image;
-        entry.hash = hasher.finish();
-        entry.width = image.width as u32;
-        entry.height = image.height as u32;
-        png = Some(image);
-    } else {
-        return;
     }
+}
 
+fn add_image(app: &AppHandle, image: image::RgbaImage) {
+    let mut entry = new_entry(Kind::Image, String::new());
+    let mut hasher = DefaultHasher::new();
+    // Same hash as the clipboard bytes of the same image.
+    image.as_raw().as_slice().hash(&mut hasher);
+    entry.hash = hasher.finish();
+    entry.width = image.width();
+    entry.height = image.height();
+    add(app, entry, Some(image));
+}
+
+/// Adds an entry, or moves the same content copied before to the top
+/// (keeping its pin and image file).
+fn add(app: &AppHandle, entry: Entry, image: Option<image::RgbaImage>) {
     let state = app.state::<HistoryState>();
     let mut entries = state.entries.lock().unwrap();
-    // Copied again: move it to the top (keeping its pin and image file).
     if let Some(i) = entries.iter().position(|e| {
         e.kind == entry.kind
             && match e.kind {
@@ -228,17 +246,12 @@ fn record(app: &AppHandle) {
         existing.time = entry.time;
         entries.insert(0, existing);
     } else {
-        if let Some(image) = png {
-            let Some(rgba) =
-                image::RgbaImage::from_raw(entry.width, entry.height, image.bytes.into_owned())
-            else {
-                return;
-            };
+        if let Some(image) = image {
             let path = match dir(app) {
                 Ok(d) => d.join(image_file(entry.id)),
                 Err(_) => return,
             };
-            if let Err(e) = rgba.save_with_format(&path, image::ImageFormat::Png) {
+            if let Err(e) = image.save_with_format(&path, image::ImageFormat::Png) {
                 log::error!("history image not saved: {e}");
                 return;
             }

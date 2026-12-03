@@ -581,6 +581,31 @@ function onDraw(annotation: Annotation) {
   commit([...annotations(), annotation]);
 }
 
+const ARROW_STEPS: Record<string, [number, number]> = {
+  arrowleft: [-1, 0],
+  arrowright: [1, 0],
+  arrowup: [0, -1],
+  arrowdown: [0, 1],
+};
+/** Element and time of the last arrow-key nudge: a series is one undo step. */
+let lastNudge: { id: string; time: number } | null = null;
+
+/** Moves the selected element by one point (Shift: ten) with the arrow keys. */
+function nudgeSelected(key: string, far: boolean): boolean {
+  const a = selected();
+  const step = ARROW_STEPS[key];
+  if (!doc || !canvas || !a || !step || a.kind === "crop") return false;
+  const distance = (far ? 10 : 1) * canvas.pixelRatio;
+  const next = annotations().map((x) => (x.id === a.id ? translate(x, step[0] * distance, step[1] * distance) : x));
+  const now = Date.now();
+  if (lastNudge?.id === a.id && now - lastNudge.time < 1000 && doc.history.canUndo) doc.history.amend(next);
+  else doc.history.push(next);
+  lastNudge = { id: a.id, time: now };
+  refresh();
+  scheduleSave();
+  return true;
+}
+
 function onTranslate(id: string, dx: number, dy: number) {
   if (dx === 0 && dy === 0) return;
   commit(annotations().map((a) => (a.id === id ? translate(a, dx, dy) : a)));
@@ -1033,7 +1058,7 @@ function updatePanels() {
   const sel = selected();
   $("#props-title").textContent = sel ? `Ausgewählt: ${TOOL_NAMES[sel.kind]}` : TOOL_NAMES[tool];
   $("#props-hint").textContent = sel
-    ? "Änderungen gelten für das ausgewählte Element. Entf löscht es, Esc hebt die Auswahl auf."
+    ? "Änderungen gelten für das ausgewählte Element. Pfeiltasten verschieben es (mit ⇧ weiter), Entf löscht es, Esc hebt die Auswahl auf."
     : TOOL_HINTS[tool];
   $("#size-label").textContent = (kind !== "none" && SIZE_LABELS[kind]) || "Größe";
   $("#delete").hidden = !sel;
@@ -1133,6 +1158,8 @@ window.addEventListener("keydown", (e) => {
   } else if (key === "delete" || key === "backspace") {
     e.preventDefault();
     deleteSelected();
+  } else if (ARROW_STEPS[key] && !cropping) {
+    if (nudgeSelected(key, e.shiftKey)) e.preventDefault();
   } else if (key === "escape") {
     select(null);
   } else if (TOOL_KEYS[key]) {

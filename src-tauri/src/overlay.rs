@@ -66,7 +66,7 @@ pub fn capture_full_screen(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let result = capture::snapshot_monitor_under_cursor(&app)
-            .and_then(|snapshot| editor::open(&app, &snapshot.image));
+            .and_then(|snapshot| editor::open_capture(&app, &snapshot.image));
         app.state::<OverlayState>()
             .busy
             .store(false, Ordering::Release);
@@ -361,7 +361,7 @@ pub async fn finish_window(
             capture::crop(&frozen.image, region)?
         }
     };
-    editor::open(&app, &image)
+    editor::open_capture(&app, &image)
 }
 
 #[tauri::command]
@@ -377,5 +377,5 @@ pub async fn finish_selection(
     close(&app);
 
     let image = capture::crop(&frozen.image, region)?;
-    editor::open(&app, &image)
+    editor::open_capture(&app, &image)
 }
