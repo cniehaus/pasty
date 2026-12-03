@@ -222,6 +222,7 @@ fn window_regions(snapshot: &Snapshot, windows: &[WindowInfo]) -> Vec<WindowRegi
                 width: (x1 - x0) as u32,
                 height: (y1 - y0) as u32,
                 label,
+                own: w.own,
             })
         })
         .collect()
@@ -354,11 +355,18 @@ pub async fn finish_window(
         .ok_or("no frozen screen")?;
     close(&app);
 
-    let image = match window_list::capture(id) {
-        Ok(image) => image,
-        Err(e) => {
-            log::warn!("window capture failed ({e}); using the frozen screen");
-            capture::crop(&frozen.image, region)?
+    // Pasta's own windows (webviews) may come out black when captured on
+    // their own; the frozen screen shows them as they were.
+    let own = frozen.windows.iter().any(|w| w.id == id && w.own);
+    let image = if own {
+        capture::crop(&frozen.image, region)?
+    } else {
+        match window_list::capture(id) {
+            Ok(image) => image,
+            Err(e) => {
+                log::warn!("window capture failed ({e}); using the frozen screen");
+                capture::crop(&frozen.image, region)?
+            }
         }
     };
     editor::open_capture(&app, &image)

@@ -2,7 +2,8 @@
 //!
 //! Coordinates are native desktop coordinates, like [`crate::capture::MonitorBounds`]:
 //! points on macOS, physical pixels on Windows. Pasta's own windows are
-//! left out.
+//! included (marked `own`); its overlays aren't open yet when the list is
+//! taken, and the hidden picker isn't visible.
 
 /// Captures a single window by id, without windows in front of it.
 pub fn capture(id: u32) -> Result<image::RgbaImage, String> {
@@ -27,6 +28,7 @@ pub struct WindowInfo {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    pub own: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -44,9 +46,10 @@ pub fn visible_windows() -> Vec<WindowInfo> {
     };
     let mut list: Vec<(i32, WindowInfo)> = windows
         .iter()
-        .filter(|w| !w.is_minimized().unwrap_or(true) && w.pid().ok() != Some(own_pid))
+        .filter(|w| !w.is_minimized().unwrap_or(true))
         .filter_map(|w| {
             let info = WindowInfo {
+                own: w.pid().ok() == Some(own_pid),
                 id: w.id().ok()?,
                 app: w.app_name().unwrap_or_default(),
                 title: w.title().unwrap_or_default(),
@@ -92,13 +95,12 @@ mod macos {
             .filter_map(|i| {
                 // SAFETY: the array holds CFDictionary entries and outlives `dict`.
                 let dict = unsafe { (list.value_at_index(i) as *const CFDictionary).as_ref()? };
-                if number(dict, "kCGWindowLayer")? != NORMAL_LAYER
-                    || number(dict, "kCGWindowOwnerPID")? == own_pid
-                {
+                if number(dict, "kCGWindowLayer")? != NORMAL_LAYER {
                     return None;
                 }
                 let bounds = rect(dict, "kCGWindowBounds")?;
                 Some(WindowInfo {
+                    own: number(dict, "kCGWindowOwnerPID")? == own_pid,
                     id: number(dict, "kCGWindowNumber")? as u32,
                     app: string(dict, "kCGWindowOwnerName").unwrap_or_default(),
                     title: string(dict, "kCGWindowName").unwrap_or_default(),

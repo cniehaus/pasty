@@ -34,6 +34,10 @@ pub struct WindowRegion {
     pub width: u32,
     pub height: u32,
     pub label: String,
+    /// One of Pasta's own windows (e.g. the editor): taken from the frozen
+    /// screen, since capturing a webview window on its own can come out
+    /// black on Windows.
+    pub own: bool,
 }
 
 #[derive(Default)]

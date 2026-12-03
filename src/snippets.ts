@@ -3,6 +3,7 @@
 // Own snippets are saved automatically (as espanso files); shared ones are
 // read-only. Settings have their own window (settings.ts).
 
+import "./context-menu";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { SHORTCUT_DEFAULTS, formatShortcut } from "./shortcut-format";

@@ -2,6 +2,7 @@
 // folder, files) and statistics. Changes are saved right away; other
 // windows hear about them through the "settings-changed" event.
 
+import "./context-menu";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {

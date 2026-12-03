@@ -1,4 +1,5 @@
 // "About Pasta" window.
+import "./context-menu";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";

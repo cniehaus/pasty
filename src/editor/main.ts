@@ -1,6 +1,7 @@
 // Editor controller: owns the documents (one per capture), the active tool
 // and style, and wires tools, settings panel, film strip and keyboard.
 
+import "../context-menu";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -59,6 +60,9 @@ import {
   migrate,
   newId,
   nextMarkerLabel,
+  fitMagnifiers,
+  markerKindOf,
+  convertMarkerLabel,
   spanRect,
   styleFor,
   translate,
@@ -154,9 +158,14 @@ function selected(): Annotation | undefined {
   return annotations().find((a) => a.id === doc?.selectedId);
 }
 
+/** The whole image, in image pixels. */
+function imageArea(): Rect {
+  return { x: 0, y: 0, width: doc?.image.naturalWidth ?? 0, height: doc?.image.naturalHeight ?? 0 };
+}
+
 function commit(next: readonly Annotation[]) {
   if (!doc) return;
-  doc.history.push(next);
+  doc.history.push(fitMagnifiers(next, imageArea()));
   refresh();
   scheduleSave();
 }
@@ -182,6 +191,7 @@ function select(id: string | null) {
   doc.selectedId = id;
   const a = selected();
   if (a) style = { ...style, ...styleFor(a.kind, a as Partial<Style>) };
+  if (a?.kind === "marker") style = { ...style, markerKind: markerKindOf(a.label) };
   updateDraftFactory();
   refresh();
 }
@@ -276,9 +286,16 @@ function placeCropBar() {
   $("#crop-size").textContent = `${cropping.rect.width} × ${cropping.rect.height} px`;
   const stageRect = stageEl.getBoundingClientRect();
   const area = stageArea.getBoundingClientRect();
-  const gap = 10;
-  let top = stageRect.top + frame.y + frame.height + gap;
-  if (top + bar.offsetHeight > area.bottom - 4) top = stageRect.top + frame.y + frame.height - bar.offsetHeight - gap;
+  // Far enough from the frame that its anchors stay free to grab.
+  const gap = 24;
+  const frameTop = stageRect.top + frame.y;
+  const frameBottom = frameTop + frame.height;
+  let top = frameBottom + gap;
+  if (top + bar.offsetHeight > area.bottom - 4) {
+    // No room below: above the frame, else inside it, clear of the bottom anchors.
+    top = frameTop - gap - bar.offsetHeight;
+    if (top < area.top + 4) top = frameBottom - gap - bar.offsetHeight;
+  }
   let left = stageRect.left + frame.x + frame.width / 2 - bar.offsetWidth / 2;
   left = Math.min(Math.max(area.left + 4, left), area.right - bar.offsetWidth - 4);
   bar.style.top = `${top - area.top}px`;
@@ -309,6 +326,11 @@ function setStyle(change: Partial<Style>) {
   }
 
   const a = selected();
+  // The sequence of a selected marker: 2 becomes B and back.
+  if (change.markerKind && a?.kind === "marker") {
+    update(a.id, { label: convertMarkerLabel(a.label, change.markerKind) });
+    return;
+  }
   const relevant = a ? styleFor(a.kind, change) : {};
   if (a && Object.keys(relevant).length > 0) {
     update(a.id, relevant);
@@ -596,7 +618,10 @@ function nudgeSelected(key: string, far: boolean): boolean {
   const step = ARROW_STEPS[key];
   if (!doc || !canvas || !a || !step || a.kind === "crop") return false;
   const distance = (far ? 10 : 1) * canvas.pixelRatio;
-  const next = annotations().map((x) => (x.id === a.id ? translate(x, step[0] * distance, step[1] * distance) : x));
+  const next = fitMagnifiers(
+    annotations().map((x) => (x.id === a.id ? translate(x, step[0] * distance, step[1] * distance) : x)),
+    imageArea(),
+  );
   const now = Date.now();
   if (lastNudge?.id === a.id && now - lastNudge.time < 1000 && doc.history.canUndo) doc.history.amend(next);
   else doc.history.push(next);
@@ -916,6 +941,7 @@ function buildPanels() {
     const b = document.createElement("button");
     b.dataset.cropRatio = r.ratio === null ? "free" : String(r.ratio);
     b.textContent = r.label;
+    b.title = r.title;
     b.setAttribute("role", "radio");
     b.addEventListener("click", () => setCropRatio(r.ratio));
     ratios.append(b);

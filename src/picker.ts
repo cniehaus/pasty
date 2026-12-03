@@ -5,6 +5,7 @@
 // - "Emoji": all emojis, most used first (see picker-emoji.ts).
 // The page also inserts snippets for triggers typed anywhere ("expand").
 
+import "./context-menu";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";

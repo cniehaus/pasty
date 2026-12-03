@@ -190,12 +190,12 @@ export const HIGHLIGHT_COLORS = [
 ] as const;
 
 /** Aspect ratios offered when cropping; null = free. */
-export const CROP_RATIOS: readonly { label: string; ratio: number | "original" | null }[] = [
-  { label: "Frei", ratio: null },
-  { label: "Original", ratio: "original" },
-  { label: "1:1", ratio: 1 },
-  { label: "4:3", ratio: 4 / 3 },
-  { label: "16:9", ratio: 16 / 9 },
+export const CROP_RATIOS: readonly { label: string; title: string; ratio: number | "original" | null }[] = [
+  { label: "Frei", title: "Beliebiges Seitenverhältnis", ratio: null },
+  { label: "Wie Bild", title: "Seitenverhältnis der ganzen Aufnahme", ratio: "original" },
+  { label: "1:1", title: "Quadratisch", ratio: 1 },
+  { label: "4:3", title: "Seitenverhältnis 4:3", ratio: 4 / 3 },
+  { label: "16:9", title: "Seitenverhältnis 16:9", ratio: 16 / 9 },
 ];
 
 export interface Rect {
@@ -207,6 +207,22 @@ export interface Rect {
 
 export function cropOf(annotations: readonly Annotation[]): Crop | undefined {
   return annotations.find((a): a is Crop => a.kind === "crop");
+}
+
+/**
+ * Keeps magnifiers whole inside `area` (the image or its crop): beyond the
+ * image there is nothing to magnify, and the export would grow around it.
+ */
+export function fitMagnifiers(annotations: readonly Annotation[], area: Rect): Annotation[] {
+  const crop = cropOf(annotations);
+  const bounds = crop ?? area;
+  return annotations.map((a) => {
+    if (a.kind !== "magnifier") return a;
+    const radius = Math.min(a.radius, bounds.width / 2, bounds.height / 2);
+    const x = Math.min(Math.max(a.x, bounds.x + radius), bounds.x + bounds.width - radius);
+    const y = Math.min(Math.max(a.y, bounds.y + radius), bounds.y + bounds.height - radius);
+    return x === a.x && y === a.y && radius === a.radius ? a : { ...a, x, y, radius };
+  });
 }
 
 /**
@@ -434,6 +450,21 @@ export function nextMarkerLabel(annotations: readonly Annotation[], kind: Marker
   }
   const numbers = labels.filter((l) => /^\d+$/.test(l)).map((l) => Number.parseInt(l, 10));
   return String(Math.max(0, ...numbers) + 1);
+}
+
+/** Sequence a marker label belongs to. */
+export function markerKindOf(label: string): MarkerKind {
+  return /^[A-Z]$/.test(label) ? "letter" : "number";
+}
+
+/** The same position in the other sequence: 2 ↔ B (letters wrap after Z). */
+export function convertMarkerLabel(label: string, kind: MarkerKind): string {
+  if (markerKindOf(label) === kind) return label;
+  if (kind === "letter") {
+    const n = Number.parseInt(label, 10);
+    return Number.isFinite(n) && n > 0 ? String.fromCharCode(65 + ((n - 1) % 26)) : label;
+  }
+  return String(label.charCodeAt(0) - 64);
 }
 
 /** Readable text colour on top of `color` (hex #rrggbb). */
