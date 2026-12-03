@@ -53,6 +53,8 @@ import {
   defaultMagnifierRadius,
   fitRatio,
   stepTextSize,
+  stepLineWidth,
+  LINE_WIDTH_RANGE,
   textFontSize,
   migrate,
   newId,
@@ -108,8 +110,6 @@ const TOOL_HINTS: Record<Tool, string> = {
 };
 
 const SIZE_LABELS: Partial<Record<Kind, string>> = {
-  arrow: "Strichstärke",
-  frame: "Strichstärke",
   spotlight: "Abdunklung (alle Bereiche)",
   redact: "Stärke",
   magnifier: "Ring",
@@ -334,10 +334,11 @@ function updateDraftFactory() {
         size,
         startHead: style.startHead,
         endHead: style.endHead,
+        lineWidth: style.lineWidth,
       });
       break;
     case "frame":
-      canvas.draftFactory = (s, e) => ({ kind: "frame", id: newId(), ...spanRect(s, e), color, size, shape: style.shape });
+      canvas.draftFactory = (s, e) => ({ kind: "frame", id: newId(), ...spanRect(s, e), color, size, shape: style.shape, lineWidth: style.lineWidth });
       break;
     case "redact":
       canvas.draftFactory = (s, e) => ({
@@ -864,6 +865,12 @@ function buildPanels() {
     const value = Math.round(Number((e.target as HTMLInputElement).value));
     if (Number.isFinite(value)) setStyle({ textSize: Math.min(TEXT_SIZE_RANGE.max, Math.max(TEXT_SIZE_RANGE.min, value)) });
   });
+  $("#line-thinner").addEventListener("click", () => setStyle({ lineWidth: stepLineWidth(style.lineWidth, -1) }));
+  $("#line-thicker").addEventListener("click", () => setStyle({ lineWidth: stepLineWidth(style.lineWidth, 1) }));
+  $<HTMLInputElement>("#line-width").addEventListener("change", (e) => {
+    const value = Math.round(Number((e.target as HTMLInputElement).value));
+    if (Number.isFinite(value)) setStyle({ lineWidth: Math.min(LINE_WIDTH_RANGE.max, Math.max(LINE_WIDTH_RANGE.min, value)) });
+  });
   $("#italic").addEventListener("click", () => setStyle({ italic: !style.italic }));
   $<HTMLInputElement>("#blur-outside").addEventListener("change", (e) =>
     setStyle({ blurOutside: (e.target as HTMLInputElement).checked }),
@@ -1009,6 +1016,8 @@ function updatePanels() {
   $("#bold").setAttribute("aria-pressed", String(style.bold));
   const sizeInput = $<HTMLInputElement>("#text-size");
   if (document.activeElement !== sizeInput) sizeInput.value = String(style.textSize);
+  const lineInput = $<HTMLInputElement>("#line-width");
+  if (document.activeElement !== lineInput) lineInput.value = String(style.lineWidth);
   $("#italic").setAttribute("aria-pressed", String(style.italic));
   $<HTMLInputElement>("#blur-outside").checked = style.blurOutside;
 

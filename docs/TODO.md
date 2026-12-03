@@ -17,7 +17,7 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [x] **Zuschneiden** im Editor (Seitenverhältnisse, Drittel-Raster, zerstörungsfrei)
 - [ ] **Sprechblasen**
 - [x] **Fensteraufnahme** (Fenster im Auswahlmodus anklicken; ohne verdeckende Fenster)
-- [ ] Strichbreite als **Zahl** statt nur S/M/L
+- [x] Strichbreite als **Zahl** statt nur S/M/L (Pfeile und Rahmen, 1–40 pt)
 - [x] **Textmarker** (multiplizierend, eigene Markerfarben)
 - [x] Größe **XL** für alle Werkzeuge
 - [x] **Stempel** (Datum/Uhrzeit, jeder Textbaustein, mit Eingabefeldern)
@@ -42,7 +42,7 @@ Stand: 29.11.2026 (Version 0.1.14)
   - [ ] `propagate_case` (`alh` → although, `Alh` → Although)
   - [x] Variable `clipboard` (Inhalt der Zwischenablage einfügen)
   - [x] Cursorposition `$|$` nach dem Einfügen
-  - [ ] Unterordner im gemeinsamen Ordner (espanso liest sie mit)
+  - [x] Unterordner im gemeinsamen Ordner (espanso liest sie mit)
   - [ ] `global_vars` einer Datei
   - [ ] `markdown` / `html` (formatierte Bausteine, z. B. Signatur mit Link) – ggf. mit Bild
   - [ ] `image_path` (Bild als Baustein)

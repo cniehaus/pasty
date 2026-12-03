@@ -28,6 +28,7 @@ import {
   markerRadius,
   pixelBlockSize,
   redactBlurRadius,
+  lineWidth,
   strokeWidth,
   textFontSize,
 } from "./model";
@@ -720,7 +721,7 @@ export class AnnotationCanvas {
   /** Arrow points are absolute; the group offset is the drag delta. */
   private drawArrow(group: Konva.Group, a: Arrow): void {
     group.destroyChildren();
-    const width = strokeWidth(a.size, this.pixelRatio);
+    const width = lineWidth(a, this.pixelRatio);
     const angle = Math.atan2(a.y2 - a.y, a.x2 - a.x);
     // A filled head covers the line end; stop the line short of the tip so
     // its round cap doesn't poke through.
@@ -787,7 +788,7 @@ export class AnnotationCanvas {
 
   private drawFrame(group: Konva.Group, f: Frame): void {
     group.position({ x: f.x, y: f.y });
-    const width = strokeWidth(f.size, this.pixelRatio);
+    const width = lineWidth(f, this.pixelRatio);
     const common = {
       stroke: f.color,
       strokeWidth: width,

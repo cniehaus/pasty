@@ -80,6 +80,45 @@ fn match_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// Deepest subfolder level read in the shared folder (guards against
+/// links that loop back).
+const SHARED_DEPTH: usize = 4;
+
+/// Match files in the shared folder and its subfolders, as espanso loads
+/// them, each with its folder name relative to `dir` ("Sekretariat/Mails").
+/// Hidden and system folders of network drives (".snapshot", "@eaDir",
+/// "#recycle") are skipped.
+fn shared_files(dir: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+    fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<(PathBuf, String)>) {
+        for path in match_files(dir).unwrap_or_default() {
+            out.push((path.clone(), format!("{prefix}{}", stem(&path))));
+        }
+        if depth == SHARED_DEPTH {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut subdirs: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                p.is_dir() && !name.starts_with(['.', '@', '#'])
+            })
+            .collect();
+        subdirs.sort();
+        for sub in subdirs {
+            let name = sub.file_name().unwrap_or_default().to_string_lossy();
+            walk(&sub, &format!("{prefix}{name}/"), depth + 1, out);
+        }
+    }
+    // An unreachable folder is an error, unlike unreadable subfolders.
+    fs::read_dir(dir)?;
+    let mut files = Vec::new();
+    walk(dir, "", 0, &mut files);
+    Ok(files)
+}
+
 fn stem(path: &Path) -> String {
     path.file_stem()
         .unwrap_or_default()
@@ -206,25 +245,25 @@ pub async fn shared_snippets(app: AppHandle) -> SharedSnippets {
     let dir = PathBuf::from(folder);
     let cache = settings::config_dir(&app).map(|d| d.join(SHARED_CACHE_FILE));
 
-    let problem = match match_files(&dir) {
+    let problem = match shared_files(&dir) {
         Ok(files) if files.is_empty() => "Im Ordner liegen keine .yml-Dateien.".to_string(),
         Ok(files) => {
             let mut snippets = Vec::new();
             let mut errors = Vec::new();
-            for path in &files {
-                let id = format!("shared:{}", stem(path));
+            for (path, folder) in &files {
+                let id = format!("shared:{folder}");
                 match fs::read_to_string(path)
                     .map_err(|e| e.to_string())
                     .and_then(|t| espanso::parse(&t, &id))
                 {
                     Ok((list, _)) => snippets.extend(list.into_iter().map(|mut s| {
                         s.id = format!("shared:{}", s.id);
-                        s.folder = stem(path);
+                        s.folder = folder.clone();
                         s
                     })),
                     Err(e) => errors.push(format!(
                         "{}: {e}",
-                        path.file_name().unwrap_or_default().to_string_lossy()
+                        path.strip_prefix(&dir).unwrap_or(path).display()
                     )),
                 }
             }
@@ -612,5 +651,40 @@ mod tests {
             .collect();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(names, vec!["Mails.yml".to_string()]);
+    }
+
+    #[test]
+    fn shared_subfolders() {
+        let dir = std::env::temp_dir().join(format!("pasta-shared-test-{}", std::process::id()));
+        for sub in ["Sekretariat/Eltern", ".snapshot", "@eaDir", "_intern"] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        for file in [
+            "Allgemein.yml",
+            "Sekretariat/Mails.yml",
+            "Sekretariat/_import.yml",
+            "Sekretariat/Eltern/Briefe.yaml",
+            ".snapshot/Alt.yml",
+            "@eaDir/Index.yml",
+            "_intern/Notizen.yml",
+        ] {
+            fs::write(dir.join(file), "matches: []\n").unwrap();
+        }
+        let folders: Vec<String> = shared_files(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|(_, folder)| folder)
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            folders,
+            vec![
+                "Allgemein",
+                "Sekretariat/Mails",
+                "Sekretariat/Eltern/Briefe",
+                "_intern/Notizen",
+            ]
+        );
+        assert!(shared_files(&dir).is_err());
     }
 }

@@ -159,7 +159,19 @@
           </div>
         </div>
 
-        <div class="row" data-for="marker arrow frame redact spotlight magnifier stamp">
+        <div class="row" data-for="arrow frame">
+          <span class="label">Strichstärke</span>
+          <div class="stepper">
+            <button id="line-thinner" title="Dünner" aria-label="Dünner">−</button>
+            <label class="stepper-value">
+              <input id="line-width" type="number" min="1" max="40" step="1" aria-label="Strichstärke in Punkt" />
+              <span>pt</span>
+            </label>
+            <button id="line-thicker" title="Dicker" aria-label="Dicker">+</button>
+          </div>
+        </div>
+
+        <div class="row" data-for="marker redact spotlight magnifier stamp">
           <span class="label" id="size-label">Größe</span>
           <div class="segmented" role="radiogroup" aria-label="Größe">
             <button data-size="s">S</button>

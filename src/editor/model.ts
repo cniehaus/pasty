@@ -20,6 +20,8 @@ export interface Style {
   textBackground: TextBackground;
   /** Font size of text in points (logical pixels). */
   textSize: number;
+  /** Line width of arrows and frames in points (logical pixels). */
+  lineWidth: number;
   bold: boolean;
   italic: boolean;
   startHead: Head;
@@ -74,6 +76,8 @@ export interface Arrow extends Base {
   y2: number;
   startHead: Head;
   endHead: Head;
+  /** Line width in points (logical pixels); replaces `size` for arrows. */
+  lineWidth: number;
 }
 
 /** Circular lens magnifying what lies beneath its centre (x, y). */
@@ -90,6 +94,8 @@ export interface Frame extends Base {
   width: number;
   height: number;
   shape: FrameShape;
+  /** Line width in points (logical pixels); replaces `size` for frames. */
+  lineWidth: number;
 }
 
 /** Area made unreadable; (x, y) is the top-left corner. */
@@ -165,9 +171,9 @@ export type Kind = Annotation["kind"];
 export const STYLE_KEYS: Record<Kind, readonly (keyof Style)[]> = {
   marker: ["color", "size"],
   text: ["color", "textSize", "textBackground", "bold", "italic"],
-  arrow: ["color", "size", "startHead", "endHead"],
+  arrow: ["color", "lineWidth", "startHead", "endHead"],
   magnifier: ["size", "zoom", "blurOutside"],
-  frame: ["color", "size", "shape"],
+  frame: ["color", "lineWidth", "shape"],
   redact: ["color", "size", "redactMode"],
   spotlight: ["size", "shape"],
   crop: [],
@@ -239,6 +245,7 @@ export const DEFAULT_STYLE: Style = {
   size: "m",
   textBackground: "white",
   textSize: 20,
+  lineWidth: 4,
   bold: false,
   italic: false,
   startHead: "none",
@@ -292,6 +299,20 @@ export function strokeWidth(size: Size, pixelRatio: number): number {
   return STROKE_WIDTH[size] * pixelRatio;
 }
 
+export const LINE_WIDTH_RANGE = { min: 1, max: 40 } as const;
+
+/** Line width of an arrow or frame in image pixels. */
+export function lineWidth(a: Arrow | Frame, pixelRatio: number): number {
+  return (a.lineWidth ?? STROKE_WIDTH[a.size]) * pixelRatio;
+}
+
+/** Next line width up or down: fine steps for thin lines, coarser for thick. */
+export function stepLineWidth(current: number, direction: 1 | -1): number {
+  const step = current < 10 ? 1 : current < 20 ? 2 : 4;
+  const next = Math.round(current) + direction * step;
+  return Math.min(LINE_WIDTH_RANGE.max, Math.max(LINE_WIDTH_RANGE.min, next));
+}
+
 export function defaultMagnifierRadius(pixelRatio: number): number {
   return MAGNIFIER_RADIUS * pixelRatio;
 }
@@ -332,55 +353,62 @@ export function translate(a: Annotation, dx: number, dy: number): Annotation {
  * `boxed` flag instead of a background choice).
  */
 export function migrate(saved: unknown[]): Annotation[] {
-  return saved.map((item) => {
-    const a = item as Record<string, unknown>;
-    if (a.kind === "text") {
-      let note = { ...a };
-      if ("boxed" in note) {
-        const { boxed, ...rest } = note as { boxed: boolean };
-        note = { ...rest, textBackground: boxed ? "white" : "none", bold: false, italic: false };
-      }
-      if (note.textSize === undefined) note.textSize = FONT_SIZE[(note.size as Size) ?? "m"];
-      return note as unknown as Annotation;
+  return saved.map(migrateOne).map((a) =>
+    // Up to 0.1.21, arrows and frames only had S/M/L/XL.
+    (a.kind === "arrow" || a.kind === "frame") && a.lineWidth === undefined
+      ? { ...a, lineWidth: STROKE_WIDTH[a.size ?? "m"] }
+      : a,
+  );
+}
+
+function migrateOne(item: unknown): Annotation {
+  const a = item as Record<string, unknown>;
+  if (a.kind === "text") {
+    let note = { ...a };
+    if ("boxed" in note) {
+      const { boxed, ...rest } = note as { boxed: boolean };
+      note = { ...rest, textBackground: boxed ? "white" : "none", bold: false, italic: false };
     }
-    if (a.kind === "stamp" && "stamp" in a) {
-      // 0.1.9 stored the formatted text; read the moment back from it.
-      const { stamp: _, text, ...rest } = a as { stamp: string; text: string };
-      const m = /^(\d{2})\.(\d{2})\.(\d{4}), (\d{2}):(\d{2})$/.exec(text);
-      const time = m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]).getTime() : Date.now();
-      return {
-        ...rest,
-        stampText: BUILTIN_STAMPS[0].text,
-        stampVars: BUILTIN_STAMPS[0].vars,
-        stampBackground: "light",
-        time,
-      } as unknown as Annotation;
-    }
-    if (a.kind === "stamp" && "stampTemplate" in a) {
-      // 0.1.10: "{datum}" placeholders → espanso variables.
-      const { stampTemplate, ...rest } = a as { stampTemplate: string };
-      const names: Record<string, string> = { "datum-lang": "datum_lang" };
-      const vars: Var[] = [];
-      const stampText = stampTemplate.replace(/\{([^{}\n]+)\}/g, (match, raw: string) => {
-        const name = names[raw.trim().toLowerCase()] ?? raw.trim().toLowerCase();
-        const preset = PRESET_VARS.find((p) => p.var.name === name)?.var;
-        if (!preset) return match;
-        if (!vars.includes(preset)) vars.push(preset);
-        return `{{${name}}}`;
-      });
-      return { ...rest, stampText, stampVars: vars } as unknown as Annotation;
-    }
-    if (a.kind === "arrow" && "heads" in a) {
-      const { heads, headStyle, ...rest } = a as { heads: string; headStyle: HeadStyle };
-      const style = headStyle ?? "filled";
-      return {
-        ...rest,
-        startHead: heads === "start" || heads === "both" ? style : "none",
-        endHead: heads === "end" || heads === "both" ? style : "none",
-      } as Annotation;
-    }
-    return a as unknown as Annotation;
-  });
+    if (note.textSize === undefined) note.textSize = FONT_SIZE[(note.size as Size) ?? "m"];
+    return note as unknown as Annotation;
+  }
+  if (a.kind === "stamp" && "stamp" in a) {
+    // 0.1.9 stored the formatted text; read the moment back from it.
+    const { stamp: _, text, ...rest } = a as { stamp: string; text: string };
+    const m = /^(\d{2})\.(\d{2})\.(\d{4}), (\d{2}):(\d{2})$/.exec(text);
+    const time = m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]).getTime() : Date.now();
+    return {
+      ...rest,
+      stampText: BUILTIN_STAMPS[0].text,
+      stampVars: BUILTIN_STAMPS[0].vars,
+      stampBackground: "light",
+      time,
+    } as unknown as Annotation;
+  }
+  if (a.kind === "stamp" && "stampTemplate" in a) {
+    // 0.1.10: "{datum}" placeholders → espanso variables.
+    const { stampTemplate, ...rest } = a as { stampTemplate: string };
+    const names: Record<string, string> = { "datum-lang": "datum_lang" };
+    const vars: Var[] = [];
+    const stampText = stampTemplate.replace(/\{([^{}\n]+)\}/g, (match, raw: string) => {
+      const name = names[raw.trim().toLowerCase()] ?? raw.trim().toLowerCase();
+      const preset = PRESET_VARS.find((p) => p.var.name === name)?.var;
+      if (!preset) return match;
+      if (!vars.includes(preset)) vars.push(preset);
+      return `{{${name}}}`;
+    });
+    return { ...rest, stampText, stampVars: vars } as unknown as Annotation;
+  }
+  if (a.kind === "arrow" && "heads" in a) {
+    const { heads, headStyle, ...rest } = a as { heads: string; headStyle: HeadStyle };
+    const style = headStyle ?? "filled";
+    return {
+      ...rest,
+      startHead: heads === "start" || heads === "both" ? style : "none",
+      endHead: heads === "end" || heads === "both" ? style : "none",
+    } as Annotation;
+  }
+  return a as unknown as Annotation;
 }
 
 /** Rectangle spanned by two corner points. */
