@@ -258,7 +258,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// macOS menu bar (shown while a Pasta window is active): the standard
-/// menus plus "Einstellungen …" (⌘,) in the app menu.
+/// menus plus "Einstellungen …" (⌘,) in the app menu. ⌘Q only closes the
+/// Pasta windows (shortcuts and history keep running); quitting is a menu
+/// item without a shortcut, as in the menu bar icon.
 #[cfg(target_os = "macos")]
 fn build_app_menu(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::default(app)?;
@@ -277,12 +279,32 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<()> {
         // After "About Pasta" and its separator.
         app_menu.insert(&settings_item, 2)?;
         app_menu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
+        // Replace the standard "Quit" (the last item, which quits at once).
+        let items = app_menu.items()?;
+        if let Some(quit) = items.last() {
+            app_menu.remove(quit)?;
+        }
+        app_menu.append(&MenuItem::with_id(
+            app,
+            "app-close-windows",
+            "Fenster schließen",
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?)?;
+        app_menu.append(&MenuItem::with_id(
+            app,
+            "app-quit",
+            "Pasta beenden",
+            true,
+            None::<&str>,
+        )?)?;
     }
     app.set_menu(menu)?;
-    app.on_menu_event(|app, event| {
-        if event.id() == "app-settings" {
-            settings::show(app);
-        }
+    app.on_menu_event(|app, event| match event.id().as_ref() {
+        "app-settings" => settings::show(app),
+        "app-close-windows" => dock::close_windows(app),
+        "app-quit" => app.exit(0),
+        _ => {}
     });
     Ok(())
 }

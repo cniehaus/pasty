@@ -28,5 +28,18 @@ pub fn update(app: &AppHandle, closing: Option<&str>) {
     }
 }
 
+/// Closes all Pasta windows that bring the Dock icon (⌘Q); Pasta keeps
+/// running in the menu bar.
+#[cfg(target_os = "macos")]
+pub fn close_windows(app: &AppHandle) {
+    use tauri::Manager;
+
+    for label in DOCK_WINDOWS.iter().chain(&["about"]) {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.close();
+        }
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn update(_app: &AppHandle, _closing: Option<&str>) {}

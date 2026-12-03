@@ -55,7 +55,9 @@ Ziel: Bildschirmfotos aufnehmen und mit Text und Nummern 1/2/3/4 annotieren.
   und über ein Tray-/Menüleisten-Icon.
 - macOS: Pasta lebt in der Menüleiste. Solange Editor, Textbausteine oder
   Einstellungen offen sind, gibt es zusätzlich ein Dock-Symbol und die
-  Menüleiste von Pasta (Erreichbarkeit per ⌘-Tab); Code: `dock.rs`.
+  Menüleiste von Pasta (Erreichbarkeit per ⌘-Tab); Code: `dock.rs`. ⌘Q
+  schließt dort nur die Pasta-Fenster („Fenster schließen“), damit Kürzel und
+  Verlauf weiterlaufen; „Pasta beenden“ steht ohne Kürzel im App-Menü.
 - **Bildschirm einfrieren:** Beim Auslösen werden zuerst alle Bildschirme
   aufgenommen und jeweils als Standbild im Vollbild angezeigt. Darauf wird der
   Bereich markiert – auf einem beliebigen Bildschirm (eine Auswahl bleibt auf
