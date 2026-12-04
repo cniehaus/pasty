@@ -95,6 +95,12 @@ pub fn list_captures(app: AppHandle) -> Vec<u32> {
     app.state::<ImageStore>().captures()
 }
 
+/// New order of the film strip (drag and drop in the editor).
+#[tauri::command]
+pub fn reorder_captures(app: AppHandle, ids: Vec<u32>) {
+    app.state::<ImageStore>().reorder_captures(&ids);
+}
+
 #[tauri::command]
 pub fn remove_capture(app: AppHandle, id: u32) {
     app.state::<ImageStore>().remove_capture(id);

@@ -4,7 +4,7 @@
 import "../context-menu";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { save } from "@tauri-apps/plugin-dialog";
+import { ask, save } from "@tauri-apps/plugin-dialog";
 import { storedImageUrl } from "../images";
 import { AnnotationCanvas, FONT_FAMILY, TEXT_LINE_HEIGHT, textPadding, type Point } from "./canvas";
 import { History } from "./history";
@@ -152,6 +152,8 @@ let stampChoices: StampChoice[] = [...builtinChoices];
 
 let docs: Doc[] = [];
 let captureSync = Promise.resolve();
+/** Captures ticked in the film strip for "Serie speichern". */
+const picked = new Set<number>();
 let doc: Doc | null = null;
 let canvas: AnnotationCanvas | null = null;
 let tool: Tool = "marker";
@@ -585,6 +587,7 @@ function syncCaptures(selectNewest: boolean) {
 
     const previousIndex = doc ? docs.indexOf(doc) : 0;
     docs = nextDocs;
+    for (const id of picked) if (!docs.some((d) => d.id === id)) picked.delete(id);
     const index = selectNewest ? docs.length - 1 : Math.min(previousIndex, docs.length - 1);
     const next = !selectNewest && doc && docs.includes(doc) ? doc : docs[index] ?? null;
     if (!next || next !== doc) {
@@ -617,6 +620,7 @@ function flushSave() {
 function renderStrip() {
   const thumbs = $<HTMLDivElement>("#thumbs");
   thumbs.innerHTML = "";
+  thumbs.classList.toggle("picking", picked.size > 0);
   docs.forEach((d, i) => {
     const item = document.createElement("div");
     item.className = "thumb";
@@ -624,17 +628,119 @@ function renderStrip() {
     item.setAttribute("role", "option");
     item.setAttribute("aria-selected", String(d === doc));
     item.setAttribute("aria-label", `Aufnahme ${i + 1}`);
-    item.innerHTML = `<img alt="" src="${d.thumb}"><button class="remove" aria-label="Aufnahme entfernen">×</button>`;
-    item.addEventListener("click", () => {
-      if (d !== doc) switchTo(d);
+    item.innerHTML =
+      `<img alt="" draggable="false" src="${d.thumb}">` +
+      `<input type="checkbox" class="pick" title="Für „Serie speichern“ auswählen" aria-label="Aufnahme ${i + 1} für die Serie auswählen">` +
+      `<button class="remove" aria-label="Aufnahme entfernen">×</button>`;
+    const pick = item.querySelector<HTMLInputElement>(".pick")!;
+    pick.checked = picked.has(d.id);
+    pick.addEventListener("click", (e) => e.stopPropagation());
+    pick.addEventListener("change", () => {
+      if (pick.checked) picked.add(d.id);
+      else picked.delete(d.id);
+      thumbs.classList.toggle("picking", picked.size > 0);
+      updateSeriesButton();
     });
     item.querySelector(".remove")!.addEventListener("click", (e) => {
       e.stopPropagation();
       void removeDoc(d.id);
     });
+    setupThumbDrag(thumbs, item);
     thumbs.append(item);
   });
+  updateSeriesButton();
   thumbs.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
+}
+
+/** Pointer distance (CSS pixels) before a press on a thumbnail becomes a drag. */
+const STRIP_DRAG_THRESHOLD = 5;
+
+/**
+ * Drag a thumbnail sideways to change the order of the film strip. The
+ * thumbnail follows the pointer; the others make room as it passes their
+ * middle. Pointer events are captured on the (stable) strip, and the press
+ * doesn't start WebKit's native image drag or a selection.
+ */
+function setupThumbDrag(thumbs: HTMLDivElement, item: HTMLDivElement) {
+  item.addEventListener("pointerdown", (down) => {
+    if (down.button !== 0 || (down.target as HTMLElement).closest(".pick, .remove")) return;
+    down.preventDefault();
+    const startX = down.clientX;
+    const grab = startX - item.getBoundingClientRect().left;
+    let shift = 0;
+    let dragging = false;
+    thumbs.setPointerCapture(down.pointerId);
+
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      if (!dragging) {
+        if (Math.abs(e.clientX - startX) < STRIP_DRAG_THRESHOLD) return;
+        dragging = true;
+        item.classList.add("dragging");
+      }
+      // Scroll along near the edges of a long strip.
+      const box = thumbs.getBoundingClientRect();
+      if (e.clientX < box.left + 30) thumbs.scrollLeft -= 12;
+      else if (e.clientX > box.right - 30) thumbs.scrollLeft += 12;
+      // Insert before the first other thumbnail whose middle is right of the pointer.
+      const others = [...thumbs.querySelectorAll<HTMLElement>(".thumb")].filter((t) => t !== item);
+      const before = others.find((t) => {
+        const r = t.getBoundingClientRect();
+        return e.clientX < r.left + r.width / 2;
+      });
+      if (before) {
+        if (item.nextElementSibling !== before) thumbs.insertBefore(item, before);
+      } else if (thumbs.lastElementChild !== item) {
+        thumbs.append(item);
+      }
+      // Follow the pointer from wherever the item sits in the layout now.
+      const laidOut = item.getBoundingClientRect().left - shift;
+      shift = e.clientX - grab - laidOut;
+      item.style.transform = `translateX(${shift}px)`;
+    };
+
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      thumbs.removeEventListener("pointermove", move);
+      thumbs.removeEventListener("pointerup", end);
+      thumbs.removeEventListener("pointercancel", end);
+      thumbs.removeEventListener("lostpointercapture", end);
+      if (thumbs.hasPointerCapture(e.pointerId)) thumbs.releasePointerCapture(e.pointerId);
+      if (!dragging) {
+        // A plain press: select it (the captured pointer sends no click to the item).
+        if (e.type === "pointerup" && docOf(item) !== doc) switchTo(docOf(item));
+        return;
+      }
+      item.classList.remove("dragging");
+      item.style.transform = "";
+      const order = [...thumbs.querySelectorAll<HTMLElement>(".thumb")].map((t) => Number(t.dataset.id));
+      if (order.every((id, i) => docs[i]?.id === id)) return;
+      docs = order.map((id) => docs.find((doc) => doc.id === id)!).filter(Boolean);
+      // Queued with syncing, so a concurrent capture sees the new order.
+      captureSync = captureSync
+        .then(() => invoke<void>("reorder_captures", { ids: order }))
+        .catch((err) => toast(`Reihenfolge konnte nicht gespeichert werden: ${err}`, true));
+      renderStrip();
+      updatePanels();
+    };
+
+    thumbs.addEventListener("pointermove", move);
+    thumbs.addEventListener("pointerup", end);
+    thumbs.addEventListener("pointercancel", end);
+    thumbs.addEventListener("lostpointercapture", end);
+  });
+}
+
+/** Document of a thumbnail element. */
+function docOf(item: HTMLElement): Doc | null {
+  return docs.find((x) => x.id === Number(item.dataset.id)) ?? null;
+}
+
+function updateSeriesButton() {
+  const button = $<HTMLButtonElement>("#save-series");
+  const count = docs.filter((d) => picked.has(d.id)).length;
+  button.disabled = count === 0;
+  button.textContent = count > 0 ? `Serie speichern (${count}) …` : "Serie speichern …";
 }
 
 // --------------------------------------------------------------- canvas ---
@@ -935,6 +1041,81 @@ async function saveAs() {
   if (path) await saveTo(path);
 }
 
+/**
+ * Saves the ticked captures in strip order as "Name-001.png", "Name-002.png" …
+ * The name comes from a save dialog; existing files are only overwritten
+ * after asking.
+ */
+async function saveSeries() {
+  finishEditing();
+  const series = docs.filter((d) => picked.has(d.id));
+  if (series.length === 0) return;
+  const chosen = await save({
+    title: "Serie speichern",
+    defaultPath: defaultFileName(),
+    filters: [{ name: "PNG-Bild", extensions: ["png"] }],
+  });
+  if (!chosen) return;
+  const paths = seriesPaths(chosen, series.length);
+  try {
+    const existing = await invoke<string[]>("existing_files", { paths });
+    if (existing.length > 0) {
+      const names = existing.map(fileName);
+      const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} und ${names.length - 3} weitere` : names.join(", ");
+      const overwrite = await ask(
+        `${existing.length === 1 ? "Diese Datei gibt es schon" : "Diese Dateien gibt es schon"}: ${list}.\n\nÜberschreiben?`,
+        { title: "Serie speichern", kind: "warning", okLabel: "Überschreiben", cancelLabel: "Abbrechen" },
+      );
+      if (!overwrite) return;
+    }
+    for (const [i, d] of series.entries()) {
+      await invoke("save_png", await renderDocPng(d), {
+        headers: { [PATH_HEADER]: encodeURIComponent(paths[i]) },
+      });
+    }
+    const first = fileName(paths[0]);
+    toast(series.length === 1 ? `Gespeichert: ${paths[0]}` : `${series.length} Bilder gespeichert: ${first} … ${fileName(paths.at(-1)!)}`);
+  } catch (e) {
+    toast(`Speichern der Serie fehlgeschlagen: ${e}`, true);
+  }
+}
+
+/** "…/Name.png" → "…/Name-001.png", "…/Name-002.png" … (at least 3 digits). */
+function seriesPaths(chosen: string, count: number): string[] {
+  const base = chosen.replace(/\.png$/i, "");
+  const digits = Math.max(3, String(count).length);
+  return Array.from({ length: count }, (_, i) => `${base}-${String(i + 1).padStart(digits, "0")}.png`);
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+/** PNG of any capture: the open one as shown, others rendered off-screen. */
+async function renderDocPng(d: Doc): Promise<Uint8Array> {
+  if (d === doc) return renderPng();
+  const host = document.createElement("div");
+  host.style.cssText = "position: fixed; left: -100000px; top: 0; visibility: hidden;";
+  document.body.append(host);
+  const annotations = d.history.present;
+  const off = new AnnotationCanvas(host, orientedPicture(d.original, orientationOf(annotations)), window.devicePixelRatio, {
+    onBackgroundClick() {},
+    onSelect() {},
+    onTranslate() {},
+    onUpdate() {},
+    onEditText() {},
+    onDraw() {},
+  });
+  try {
+    off.fit(400, 300);
+    off.render(annotations, null);
+    return new Uint8Array(await (await off.exportPng()).arrayBuffer());
+  } finally {
+    off.destroy();
+    host.remove();
+  }
+}
+
 /** Opens the system share sheet (Mail, messengers, AirDrop …) for the image. */
 async function shareImage() {
   finishEditing();
@@ -1074,6 +1255,7 @@ function buildPanels() {
     ratios.append(b);
   }
   $("#new-capture").addEventListener("click", () => void invoke("start_capture"));
+  $("#save-series").addEventListener("click", () => void saveSeries());
   $("#empty-capture").addEventListener("click", () => void invoke("start_capture"));
 
   // Buttons must not steal keyboard focus from the editor shortcuts.

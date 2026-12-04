@@ -140,3 +140,108 @@ test("the gear in the top bar opens the settings by click and keyboard, even in 
 
   expect(errors).toEqual([]);
 });
+
+test("thumbnails can be reordered by dragging and ticked ones are saved as a numbered series", async ({ page }) => {
+  await page.addInitScript(() => {
+    const callbacks = new Map<number, (event: unknown) => void>();
+    let captures = [1, 2, 3, 4];
+    const log: { command: string; args: unknown; path?: string }[] = [];
+    let answer = "Überschreiben";
+    Object.assign(window, {
+      __log: log,
+      __answer: (value: string) => (answer = value),
+      __TAURI_INTERNALS__: {
+        convertFileSrc: (path: string) => `/test-captures/${path}`,
+        transformCallback: (callback: (event: unknown) => void) => {
+          const id = callbacks.size + 1;
+          callbacks.set(id, callback);
+          return id;
+        },
+        async invoke(command: string, args: Record<string, unknown>, options?: { headers?: Record<string, string> }) {
+          const path = options?.headers?.["x-pasta-path"];
+          log.push({ command, args: args instanceof Uint8Array ? args.length : args, path: path && decodeURIComponent(path) });
+          switch (command) {
+            case "plugin:event|listen":
+              return args.handler;
+            case "list_captures":
+              return [...captures];
+            case "reorder_captures":
+              captures = args.ids as number[];
+              return;
+            case "load_annotations":
+              return null;
+            case "save_annotations":
+              return;
+            case "get_library":
+              return { folders: [], snippets: [], settings: {} };
+            case "shared_snippets":
+              return { snippets: [], status: "", ok: true };
+            case "get_profile":
+              return [];
+            case "plugin:dialog|save":
+              return "/Users/test/Bilder/Anleitung.png";
+            case "existing_files":
+              return (args.paths as string[]).filter((p) => p.endsWith("-001.png"));
+            case "plugin:dialog|message":
+              return answer;
+            case "save_png":
+              return path && decodeURIComponent(path);
+            default:
+              return null;
+          }
+        },
+      },
+    });
+  });
+  await page.route("**/test-captures/*.png?*", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAAAlklEQVR4nO3QQREAIAzAsPnXiBgcrE94JAp6ncNqXgf8zqBgUDAoGBQMCgYFg4JBwaBgUDAoGBQMCgYFg4JBwaBgUDAoGBQMCgYFg4JBwaBgUDAoGBQMCgYFg4JBwaBgUDAoGBQMCgYFg4JBwaBgUDAoGBQMCgYFg4JBwaBgUDAoGBQMCgYFg4JBwaBgUDAoGBQMCgaFC0hx45Rna8uWAAAAAElFTkSuQmCC", "base64"),
+    });
+  });
+  const errors: Error[] = [];
+  page.on("pageerror", (e) => errors.push(e));
+  await page.goto("/editor.html");
+
+  const order = () => page.locator("#thumbs .thumb").evaluateAll((items) => items.map((t) => Number((t as HTMLElement).dataset.id)));
+  await expect.poll(order).toEqual([1, 2, 3, 4]);
+  await expect(page.locator('#thumbs [data-id="4"]')).toHaveAttribute("aria-selected", "true");
+
+  // Drag the fourth capture in front of the first.
+  const from = (await page.locator('#thumbs [data-id="4"] img').boundingBox())!;
+  const to = (await page.locator('#thumbs [data-id="1"]').boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 5, to.y + to.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(order).toEqual([4, 1, 2, 3]);
+  const calls = () => page.evaluate(() => (window as unknown as { __log: { command: string; args: unknown; path?: string }[] }).__log);
+  await expect.poll(async () => (await calls()).filter((c) => c.command === "reorder_captures").map((c) => c.args))
+    .toEqual([{ ids: [4, 1, 2, 3] }]);
+  // The drag doesn't count as a click that switches captures.
+  await expect(page.locator('#thumbs [data-id="4"]')).toHaveAttribute("aria-selected", "true");
+
+  const series = page.locator("#save-series");
+  await expect(series).toBeDisabled();
+  await page.locator('#thumbs [data-id="2"] .pick').check();
+  await page.locator('#thumbs [data-id="4"] .pick').check();
+  await expect(series).toHaveText("Serie speichern (2) …");
+
+  // Declining the overwrite question saves nothing.
+  await page.evaluate(() => (window as unknown as { __answer(v: string): void }).__answer("Abbrechen"));
+  await series.click();
+  await expect.poll(async () => (await calls()).some((c) => c.command === "plugin:dialog|message")).toBe(true);
+  expect((await calls()).filter((c) => c.command === "save_png")).toEqual([]);
+
+  await page.evaluate(() => (window as unknown as { __answer(v: string): void }).__answer("Überschreiben"));
+  await series.click();
+  await expect.poll(async () => (await calls()).filter((c) => c.command === "save_png").map((c) => c.path)).toEqual([
+    "/Users/test/Bilder/Anleitung-001.png",
+    "/Users/test/Bilder/Anleitung-002.png",
+  ]);
+  // Real PNG bodies, also for the capture that isn't open (2).
+  for (const c of (await calls()).filter((c) => c.command === "save_png")) expect(c.args).toBeGreaterThan(100);
+  // Strip order: 4 comes before 2.
+  await expect(page.locator("#toast")).toContainText("2 Bilder gespeichert: Anleitung-001.png … Anleitung-002.png");
+  expect(errors).toEqual([]);
+});

@@ -664,6 +664,9 @@ kbd {
 }
 
 .thumb img {
+  /* The thumbnail is the drag handle; no native image drag in WebKit. */
+  pointer-events: none;
+  -webkit-user-drag: none;
   display: block;
   height: 76px;
   max-width: 150px;
@@ -697,6 +700,46 @@ kbd {
 
 .thumb .remove:hover {
   background: var(--danger);
+}
+
+/* Tick for "Serie speichern": on hover, and always once something is ticked. */
+.thumb .pick {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  /* Hidden with opacity, not display, so Tab still reaches it. */
+  opacity: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.thumb:hover .pick,
+.thumb .pick:focus-visible,
+.thumbs.picking .pick {
+  opacity: 1;
+}
+
+.thumb {
+  touch-action: none;
+  -webkit-user-drag: none;
+}
+
+.thumb.dragging {
+  z-index: 1;
+  opacity: 0.85;
+  cursor: grabbing;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+}
+
+.thumb.dragging .remove {
+  display: none;
+}
+
+.series {
+  flex-shrink: 0;
 }
 
 .new-capture {

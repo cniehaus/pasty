@@ -92,16 +92,22 @@ impl ImageStore {
         screens
     }
 
-    /// Stores a finished capture and returns its id. Drops the oldest
-    /// captures beyond [`MAX_CAPTURES`].
+    /// Stores a finished capture (at the end of the strip) and returns its
+    /// id. Drops the oldest captures beyond [`MAX_CAPTURES`]; ids grow with
+    /// time, so "oldest" holds also after the user reordered the strip.
     pub fn add_capture(&self, png: Vec<u8>) -> u32 {
         let id = self.next_capture_id.fetch_add(1, Ordering::Relaxed) + 1;
         self.insert(capture_path(id), png);
         let dropped: Vec<u32> = {
             let mut captures = self.captures.lock().expect("store poisoned");
             captures.push(id);
-            let excess = captures.len().saturating_sub(MAX_CAPTURES);
-            captures.drain(..excess).collect()
+            let mut dropped = Vec::new();
+            while captures.len() > MAX_CAPTURES {
+                let oldest = *captures.iter().min().expect("not empty");
+                captures.retain(|&c| c != oldest);
+                dropped.push(oldest);
+            }
+            dropped
         };
         for old in dropped {
             self.forget(old);
@@ -117,7 +123,26 @@ impl ImageStore {
         self.forget(id);
     }
 
-    /// Capture ids, oldest first.
+    /// Puts the captures in the given order (the editor's film strip).
+    /// Unknown ids are ignored; captures missing from `order` (e.g. one
+    /// added meanwhile) keep their relative order at the end.
+    pub fn reorder_captures(&self, order: &[u32]) {
+        let mut captures = self.captures.lock().expect("store poisoned");
+        let mut next: Vec<u32> = Vec::with_capacity(captures.len());
+        for id in order {
+            if captures.contains(id) && !next.contains(id) {
+                next.push(*id);
+            }
+        }
+        for id in captures.iter() {
+            if !next.contains(id) {
+                next.push(*id);
+            }
+        }
+        *captures = next;
+    }
+
+    /// Capture ids in strip order (oldest first unless reordered).
     pub fn captures(&self) -> Vec<u32> {
         self.captures.lock().expect("store poisoned").clone()
     }
@@ -208,6 +233,32 @@ mod tests {
         assert!(store.get(&capture_path(first)).is_none());
         store.set_annotations(first, "[]".into());
         assert!(store.annotations(first).is_none());
+    }
+
+    #[test]
+    fn reorder_keeps_unknown_out_and_missing_at_the_end() {
+        let store = ImageStore::default();
+        let [a, b, c] = [1, 2, 3].map(|i| store.add_capture(vec![i]));
+        store.reorder_captures(&[c, 999, a, c]);
+        assert_eq!(store.captures(), vec![c, a, b]);
+    }
+
+    #[test]
+    fn eviction_drops_the_oldest_capture_even_after_reordering() {
+        let store = ImageStore::default();
+        let ids: Vec<u32> = (0..MAX_CAPTURES).map(|i| store.add_capture(vec![i as u8])).collect();
+        // Oldest capture moved to the end, the second oldest to the front.
+        let mut order = ids[1..].to_vec();
+        order.push(ids[0]);
+        store.reorder_captures(&order);
+
+        let newest = store.add_capture(vec![0]);
+        let kept = store.captures();
+        assert_eq!(kept.len(), MAX_CAPTURES);
+        assert!(!kept.contains(&ids[0]));
+        assert!(store.get(&capture_path(ids[0])).is_none());
+        assert_eq!(kept.first(), Some(&ids[1]));
+        assert_eq!(kept.last(), Some(&newest));
     }
 
     #[test]

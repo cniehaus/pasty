@@ -59,6 +59,7 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 - [x] **Bild für Mails verkleinern** beim Kopieren/Teilen (längste Seite begrenzen)
 - [x] **Letzten Bereich erneut aufnehmen** (eigenes Kürzel, ohne neu zu markieren)
 - [x] **Drehen und Spiegeln** im Editor
+- [x] **Miniaturleiste umsortieren** (ziehen) und **Serie speichern**: angehakte Aufnahmen als `Name-001.png`, `Name-002.png` … in Leistenreihenfolge
 - [ ] **Effekte** für das ganze Bild: Schatten, Rahmen, abgerundete Ecken, abgerissene Kante
 - [ ] **Mauszeiger mit aufnehmen** (Einstellung)
 - [ ] **Freihand-Stift** und **gefülltes Rechteck** (abdecken, z. B. mit Weiß)
