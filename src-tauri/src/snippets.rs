@@ -8,8 +8,11 @@
 //!
 
 use std::{
+    collections::HashSet,
     fs,
+    io::Write,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use serde::{Deserialize, Serialize};
@@ -31,6 +34,7 @@ const SHARED_CACHE_FILE: &str = "gemeinsame-bausteine.json";
 /// Sent after espanso files were imported (the snippets window reloads).
 const IMPORTED_EVENT: &str = "snippets-imported";
 const WINDOW_LABEL: &str = "snippets";
+static MATCH_WRITES: Mutex<()> = Mutex::new(());
 
 /// One own folder = one match file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +45,16 @@ pub struct Folder {
     /// Other top-level keys of the file (global_vars, imports …).
     #[serde(default)]
     pub extra: Map<String, Value>,
+    /// Only present for a file Pasta successfully loaded or saved.
+    pub source: Option<FolderSource>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSource {
+    file_name: String,
+    name: String,
+    contents: String,
 }
 
 /// What the snippets window edits.
@@ -149,33 +163,13 @@ fn load_library(app: &AppHandle) -> Result<Library, String> {
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         migrate_old_settings(app, &dir);
     }
-    let mut folders = Vec::new();
-    let mut snippets = Vec::new();
-    for path in match_files(&dir).map_err(|e| e.to_string())? {
-        let id = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        match espanso::parse(&text, &id) {
-            Ok((list, extra)) => {
-                snippets.extend(list);
-                folders.push(Folder {
-                    id,
-                    name: stem(&path),
-                    extra,
-                });
-            }
-            // Don't lose a file Pasta can't read: leave it alone, say so.
-            Err(e) => log::error!("{}: {e}", path.display()),
-        }
-    }
+    let (mut folders, snippets) = load_folders(&dir)?;
     if folders.is_empty() {
         folders.push(Folder {
             id: "Allgemein.yml".into(),
             name: "Allgemein".into(),
             extra: Map::new(),
+            source: None,
         });
     }
     Ok(Library {
@@ -185,49 +179,231 @@ fn load_library(app: &AppHandle) -> Result<Library, String> {
     })
 }
 
+fn load_folders(dir: &Path) -> Result<(Vec<Folder>, Vec<Snippet>), String> {
+    let mut folders = Vec::new();
+    let mut snippets = Vec::new();
+    for path in match_files(dir).map_err(|e| e.to_string())? {
+        let Some(id) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let result = read_own_file(&path).and_then(|contents| {
+            let (list, extra) = espanso::parse(&contents, id)?;
+            Ok((contents, list, extra))
+        });
+        match result {
+            Ok((contents, list, extra)) => {
+                snippets.extend(list);
+                let name = stem(&path);
+                folders.push(Folder {
+                    id: id.into(),
+                    name: name.clone(),
+                    extra,
+                    source: Some(FolderSource {
+                        file_name: id.into(),
+                        name,
+                        contents,
+                    }),
+                });
+            }
+            Err(e) => log::error!("{}: {e}", path.display()),
+        }
+    }
+    Ok((folders, snippets))
+}
+
 #[tauri::command]
 pub fn get_library(app: AppHandle) -> Result<Library, String> {
     load_library(&app)
 }
 
-/// Writes all own folders as match files and removes files of deleted or
-/// renamed folders.
+#[derive(Default, Serialize)]
+pub struct SavedLibrary {
+    saved: Vec<(String, FolderSource)>,
+    deleted: Vec<String>,
+    error: Option<String>,
+}
+
+/// Updates only changed folders and removes only explicitly deleted or renamed files.
 #[tauri::command]
-pub fn save_library(app: AppHandle, library: Library) -> Result<(), String> {
+pub fn save_library(
+    app: AppHandle,
+    library: Library,
+    deleted: Vec<Folder>,
+) -> Result<SavedLibrary, String> {
     let dir = match_dir(&app)?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let mut written = Vec::new();
+    let result = {
+        let _guard = MATCH_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        save_folders(&dir, &library, &deleted)?
+    };
+    if !result.saved.is_empty() || !result.deleted.is_empty() {
+        let _ = app.emit(CHANGED_EVENT, ());
+    }
+    Ok(result)
+}
+
+struct FolderWrite<'a> {
+    folder: &'a Folder,
+    file_name: String,
+    contents: String,
+    temp: tempfile::NamedTempFile,
+}
+
+fn save_folders(dir: &Path, library: &Library, deleted: &[Folder]) -> Result<SavedLibrary, String> {
+    let mut reserved: HashSet<String> = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().to_lowercase()))
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    reserved.insert(PROFILE_FILE.into());
+
+    // Validate and stage every changed file before publishing any of them.
+    let mut writes = Vec::new();
     for folder in &library.folders {
-        let mut name = file_name(&folder.name);
-        // Two folders with the same name: number the second one.
-        let mut n = 2;
-        while written.contains(&name) {
-            name = file_name(&format!("{} {n}", folder.name));
-            n += 1;
-        }
         let snippets: Vec<Snippet> = library
             .snippets
             .iter()
             .filter(|s| s.folder == folder.id)
             .cloned()
             .collect();
-        let yaml = espanso::write(&snippets, &folder.extra)?;
-        fs::write(dir.join(&name), yaml).map_err(|e| e.to_string())?;
-        written.push(name);
+        let contents = espanso::write(&snippets, &folder.extra)?;
+        let name = if let Some(source) = &folder.source {
+            let (old_snippets, extra) = espanso::parse(&source.contents, &folder.id)?;
+            if source.name == folder.name && espanso::write(&old_snippets, &extra)? == contents {
+                continue;
+            }
+            check_source(dir, source)?;
+            if source.name == folder.name {
+                source.file_name.clone()
+            } else {
+                reserve_name(&folder.name, &mut reserved)
+            }
+        } else {
+            reserve_name(&folder.name, &mut reserved)
+        };
+        let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        temp.write_all(contents.as_bytes())
+            .map_err(|e| e.to_string())?;
+        writes.push(FolderWrite {
+            folder,
+            file_name: name,
+            contents,
+            temp,
+        });
     }
-    for path in match_files(&dir).map_err(|e| e.to_string())? {
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        if !written.contains(&name) {
-            let _ = fs::remove_file(path);
+    for folder in deleted {
+        if let Some(source) = &folder.source {
+            check_source(dir, source)?;
         }
     }
-    // Settings are saved by the settings window, not here.
-    let _ = app.emit(CHANGED_EVENT, ());
-    Ok(())
+
+    let mut result = SavedLibrary::default();
+    for write in writes {
+        let id = write.folder.id.clone();
+        match publish_folder(dir, write) {
+            Ok(source) => result.saved.push((id, source)),
+            Err(e) => {
+                result.error = Some(e);
+                return Ok(result);
+            }
+        }
+    }
+    for folder in deleted {
+        if let Some(source) = &folder.source
+            && let Err(e) = remove_source(dir, source)
+        {
+            result.error = Some(e);
+            return Ok(result);
+        }
+        result.deleted.push(folder.id.clone());
+    }
+    Ok(result)
+}
+
+fn reserve_name(name: &str, reserved: &mut HashSet<String>) -> String {
+    let mut candidate = file_name(name);
+    let mut suffix = 2;
+    while !reserved.insert(candidate.to_lowercase()) {
+        candidate = file_name(&format!("{name} {suffix}"));
+        suffix += 1;
+    }
+    candidate
+}
+
+fn publish_folder(dir: &Path, write: FolderWrite<'_>) -> Result<FolderSource, String> {
+    let FolderWrite {
+        folder,
+        file_name,
+        contents,
+        temp,
+    } = write;
+    let destination = dir.join(&file_name);
+    if let Some(source) = &folder.source {
+        check_source(dir, source)?;
+    }
+    let source = FolderSource {
+        file_name,
+        name: folder.name.clone(),
+        contents,
+    };
+    if folder
+        .source
+        .as_ref()
+        .is_some_and(|old| old.file_name == source.file_name)
+    {
+        temp.persist(&destination)
+            .map_err(|e| e.error.to_string())?;
+    } else {
+        temp.persist_noclobber(&destination)
+            .map_err(|e| e.error.to_string())?;
+        if let Some(old) = &folder.source
+            && let Err(error) = remove_source(dir, old)
+        {
+            // If the original cannot be removed, undo the rename. Also
+            // protect the new file if someone already changed it.
+            if let Err(rollback) = remove_source(dir, &source) {
+                return Err(format!("{error} Die neue Datei blieb erhalten: {rollback}"));
+            }
+            return Err(error);
+        }
+    }
+    Ok(source)
+}
+
+fn read_own_file(path: &Path) -> Result<String, String> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("Keine reguläre YAML-Datei.".into());
+    }
+    fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+fn check_source(dir: &Path, source: &FolderSource) -> Result<PathBuf, String> {
+    let file = Path::new(&source.file_name);
+    if file.file_name() != Some(file.as_os_str())
+        || source.file_name.starts_with(['.', '_'])
+        || source.file_name.contains(['\\', ':'])
+        || source.file_name.eq_ignore_ascii_case(PROFILE_FILE)
+        || !file
+            .extension()
+            .is_some_and(|ext| ext == "yml" || ext == "yaml")
+    {
+        return Err("Ungültiger Name einer Bausteindatei.".into());
+    }
+    let path = dir.join(file);
+    match read_own_file(&path) {
+        Ok(contents) if contents == source.contents => Ok(path),
+        _ => Err(format!(
+            "„{}“ wurde seit dem Laden geändert oder entfernt.",
+            source.file_name
+        )),
+    }
+}
+
+fn remove_source(dir: &Path, source: &FolderSource) -> Result<(), String> {
+    let path = check_source(dir, source)?;
+    fs::remove_file(path)
+        .map_err(|e| format!("„{}“ konnte nicht entfernt werden: {e}", source.file_name))
 }
 
 /// Reads the shared snippets; async because a network drive may be slow.
@@ -334,6 +510,7 @@ pub fn copy_to_shared(app: AppHandle) -> Result<usize, String> {
 #[tauri::command]
 pub fn import_files(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
     let dir = match_dir(&app)?;
+    let guard = MATCH_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let mut names = Vec::new();
     for path in paths.iter().map(PathBuf::from) {
         let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
@@ -349,6 +526,7 @@ pub fn import_files(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, S
         fs::write(dir.join(file_name(&name)), text).map_err(|e| e.to_string())?;
         names.push(name);
     }
+    drop(guard);
     let _ = app.emit(CHANGED_EVENT, ());
     let _ = app.emit(IMPORTED_EVENT, ());
     Ok(names)
@@ -611,6 +789,115 @@ pub fn take_new_snippet(app: AppHandle) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn library_at(dir: &Path) -> Library {
+        let (folders, snippets) = load_folders(dir).unwrap();
+        Library {
+            folders,
+            snippets,
+            settings: Settings::default(),
+        }
+    }
+
+    #[test]
+    fn saving_preserves_unreadable_and_unloaded_yaml_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let broken = "matches: [";
+        fs::write(path.join("Defekt.yml"), broken).unwrap();
+        fs::write(path.join("Nicht-UTF8.yaml"), [0xff]).unwrap();
+        fs::write(
+            path.join("Mails.yaml"),
+            "matches:\n- trigger: ':h'\n  replace: Hallo\n",
+        )
+        .unwrap();
+        let mut library = library_at(path);
+        assert_eq!(library.folders.len(), 1);
+        fs::write(path.join("Später.yml"), "# after load\nmatches: []\n").unwrap();
+
+        library.snippets[0].text = "Guten Tag".into();
+        let saved = save_folders(path, &library, &[]).unwrap();
+        assert!(saved.error.is_none());
+        assert_eq!(saved.saved.len(), 1);
+        assert_eq!(saved.saved[0].1.file_name, "Mails.yaml");
+        assert_eq!(fs::read_to_string(path.join("Defekt.yml")).unwrap(), broken);
+        assert_eq!(fs::read(path.join("Nicht-UTF8.yaml")).unwrap(), [0xff]);
+        assert_eq!(
+            fs::read_to_string(path.join("Später.yml")).unwrap(),
+            "# after load\nmatches: []\n"
+        );
+        assert_eq!(library_at(path).snippets[0].text, "Guten Tag");
+    }
+
+    #[test]
+    fn explicit_rename_and_delete_use_the_actual_file_without_clobbering() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let broken = "matches: [";
+        fs::write(path.join("Defekt.yml"), broken).unwrap();
+        fs::write(path.join("Alt.yaml"), "matches: []\n").unwrap();
+        fs::write(
+            path.join("Behalten.yml"),
+            "# keep formatting\nmatches: []\n",
+        )
+        .unwrap();
+        let mut library = library_at(path);
+        let renamed = library
+            .folders
+            .iter_mut()
+            .find(|f| f.name == "Alt")
+            .unwrap();
+        renamed.name = "defekt".into();
+
+        let result = save_folders(path, &library, &[]).unwrap();
+        assert!(result.error.is_none());
+        assert_eq!(result.saved.len(), 1);
+        assert_eq!(result.saved[0].1.file_name, "defekt 2.yml");
+        assert!(!path.join("Alt.yaml").exists());
+        assert_eq!(fs::read_to_string(path.join("Defekt.yml")).unwrap(), broken);
+        assert_eq!(
+            fs::read_to_string(path.join("Behalten.yml")).unwrap(),
+            "# keep formatting\nmatches: []\n"
+        );
+
+        let index = library
+            .folders
+            .iter()
+            .position(|f| f.name == "defekt")
+            .unwrap();
+        let mut deleted = library.folders.remove(index);
+        deleted.source = Some(result.saved[0].1.clone());
+        assert_eq!(
+            save_folders(path, &library, &[deleted])
+                .unwrap()
+                .deleted
+                .len(),
+            1
+        );
+        assert!(!path.join("defekt 2.yml").exists());
+        assert!(path.join("Defekt.yml").exists());
+    }
+
+    #[test]
+    fn an_external_change_blocks_an_update_or_deletion_of_that_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        fs::write(path.join("Mails.yml"), "matches: []\n").unwrap();
+        let mut library = library_at(path);
+        let before = library.folders[0].clone();
+        let outside_edit = "# edited externally\nmatches: []\n";
+        fs::write(path.join("Mails.yml"), outside_edit).unwrap();
+
+        library.folders[0].name = "Anderer Name".into();
+        assert!(save_folders(path, &library, &[]).is_err());
+        assert!(!path.join("Anderer Name.yml").exists());
+        library.folders.clear();
+        assert!(save_folders(path, &library, &[before]).is_err());
+        assert_eq!(
+            fs::read_to_string(path.join("Mails.yml")).unwrap(),
+            outside_edit
+        );
+    }
 
     #[test]
     fn old_placeholders() {

@@ -11,6 +11,7 @@ import {
   CURSOR_MARK,
   cursorMark,
   type Library,
+  type Folder,
   type SharedSnippets,
   type Snippet,
   type FieldKind,
@@ -81,6 +82,8 @@ let view: View = { kind: "all" };
 let selectedId: string | null = null;
 let search = "";
 let saveTimer: number | undefined;
+let saves = Promise.resolve(true);
+const deletedFolders = new Map<string, Folder>();
 let renamingFolder: string | null = null;
 let statsDays = 30;
 
@@ -92,16 +95,28 @@ function scheduleSave() {
   saveTimer = window.setTimeout(() => void flushSave(), SAVE_DELAY_MS);
 }
 
-async function flushSave() {
-  if (saveTimer === undefined) return;
+function flushSave() {
+  if (saveTimer === undefined) return saves;
   clearTimeout(saveTimer);
   saveTimer = undefined;
-  try {
-    await saveLibrary(library);
-    $("saved").textContent = "Gespeichert";
-  } catch (e) {
-    $("saved").textContent = `Nicht gespeichert: ${e}`;
-  }
+  // Later saves must use the file revisions returned by the previous save.
+  saves = saves.then(async () => {
+    try {
+      const result = await saveLibrary(library, [...deletedFolders.values()]);
+      for (const [id, source] of result.saved) {
+        const folder = library.folders.find((f) => f.id === id) ?? deletedFolders.get(id);
+        if (folder) folder.source = source;
+      }
+      result.deleted.forEach((id) => deletedFolders.delete(id));
+      if (result.error) throw new Error(result.error);
+      if (saveTimer === undefined) $("saved").textContent = "Gespeichert";
+      return true;
+    } catch (e) {
+      $("saved").textContent = `Nicht gespeichert: ${e}`;
+      return false;
+    }
+  });
+  return saves;
 }
 
 // --------------------------------------------------------------- model ---
@@ -276,6 +291,9 @@ function deleteFolder() {
   if (view.kind !== "folder" || library.folders.length <= 1) return;
   const id = view.id;
   if (library.snippets.some((s) => s.folder === id)) return;
+  const folder = library.folders.find((f) => f.id === id);
+  if (!folder) return;
+  deletedFolders.set(id, folder);
   library.folders = library.folders.filter((f) => f.id !== id);
   scheduleSave();
   setView({ kind: "all" });
@@ -712,8 +730,15 @@ async function reloadSettings() {
 
 /** espanso files were imported (settings window): reload own snippets. */
 async function reloadLibrary() {
-  await flushSave();
-  library = await loadLibrary();
+  const pending = flushSave();
+  if (!await pending) return;
+  const next = await loadLibrary();
+  if (saveTimer !== undefined || saves !== pending) return;
+  library = next;
+  if (view.kind === "folder") {
+    const id = view.id;
+    if (!library.folders.some((folder) => folder.id === id)) view = { kind: "all" };
+  }
   selectedId = null;
   render();
 }

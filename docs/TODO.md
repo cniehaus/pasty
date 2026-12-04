@@ -9,9 +9,9 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 
 - [x] **Schwärzung:** Deckende Masken haben Vorrang. Pixeln, Unschärfe und
       Lupe verwenden die abgedeckten Bilddaten. PNG-Ausgabe mit und ohne Lupe geprüft.
-- [ ] **Bausteindateien:** Beim Speichern übersprungene oder fehlerhafte YAML-Dateien
-      erhalten. Dateien nur bei einer ausdrücklich gewählten Löschung oder
-      Umbenennung entfernen.
+- [x] **Bausteindateien:** Übersprungene oder fehlerhafte YAML-Dateien beim
+      Speichern erhalten. Dateien nur bei einer ausdrücklich gewählten Löschung
+      oder Umbenennung entfernen.
 - [x] **Zwischenablage beim Einfügen:** Die frühere Zwischenablage nur bei
       unverändertem Stand wiederherstellen. Unter Windows Zielfenster und
       simulierte Tastendrücke prüfen.

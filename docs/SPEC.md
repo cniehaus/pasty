@@ -160,6 +160,12 @@ Pasta merkt sich kopierte Texte und Bilder und jede neue Aufnahme (unbearbeitet,
 
 Bausteine verwenden eine **Teilmenge des espanso-Dateiformats** (https://espanso.org/docs/). Jeder Ordner ist eine YAML-Datei in `match/` im Konfigurationsordner von Pasta. Verwaltet werden die Bausteine im Fenster **Textbausteine** (Tray-Menü). Gemeinsamer Ordner, Kürzel beim Tippen, Dateien und Statistik-Schalter stehen im Fenster **Einstellungen** zusammen mit den Tastenkürzeln.
 
+Pasta schreibt beim Speichern nur geänderte Ordnerdateien. Es entfernt die
+ursprüngliche Datei bei einer ausdrücklich gewählten Löschung oder nach einer
+erfolgreichen Umbenennung. Übersprungene Dateien bleiben erhalten. Hat ein
+anderes Programm die zu bearbeitende Datei seit dem Laden verändert, meldet
+Pasta den Konflikt. Bei einer Namenskollision erhält die neue Datei eine Nummer.
+
 | Pasta | espanso |
 | --- | --- |
 | Titel | `label` |

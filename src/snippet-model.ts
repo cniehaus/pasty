@@ -20,6 +20,13 @@ export interface Folder {
   id: string;
   name: string;
   extra: Record<string, unknown>;
+  source?: FolderSource | null;
+}
+
+interface FolderSource {
+  fileName: string;
+  name: string;
+  contents: string;
 }
 
 export interface Snippet {
@@ -444,7 +451,11 @@ export function newId(): string {
 }
 
 export const loadLibrary = () => invoke<Library>("get_library");
-export const saveLibrary = (library: Library) => invoke("save_library", { library });
+export const saveLibrary = (library: Library, deleted: Folder[]) =>
+  invoke<{ saved: [string, FolderSource][]; deleted: string[]; error: string | null }>(
+    "save_library",
+    { library, deleted },
+  );
 export const loadSharedSnippets = () => invoke<SharedSnippets>("shared_snippets");
 export const showSnippets = () => invoke("show_snippets");
 export const showSettings = () => invoke("show_settings");
