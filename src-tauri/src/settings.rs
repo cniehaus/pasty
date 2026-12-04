@@ -122,6 +122,10 @@ pub fn update_settings(app: AppHandle, settings: Settings) -> Result<(), String>
     };
     let debug_changed = settings.debug_mode != current.debug_mode;
     save(&app, &settings)?;
+    if settings.history_days != current.history_days || settings.history_max != current.history_max
+    {
+        crate::history::cleanup(&app);
+    }
     if debug_changed {
         apply_debug_mode(&app, settings.debug_mode);
     }

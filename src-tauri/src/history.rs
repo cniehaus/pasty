@@ -17,13 +17,13 @@ use std::{
     collections::hash_map::DefaultHasher,
     fs,
     hash::{Hash, Hasher},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -31,9 +31,11 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const DIR: &str = "history";
 const INDEX_FILE: &str = "history.json";
+const INDEX_TEMP_FILE: &str = "history.json.tmp";
 /// Image files are served to the picker as `pasta://…/history-<id>.png`.
 pub const IMAGE_PREFIX: &str = "history-";
 const POLL: Duration = Duration::from_millis(500);
+const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 /// Larger images (e.g. whole 5K screens as raw pixels) are not kept.
 const MAX_IMAGE_PIXELS: usize = 40_000_000;
 /// Sent to the picker after the history changed.
@@ -101,49 +103,98 @@ fn image_file(id: u64) -> String {
     format!("{IMAGE_PREFIX}{id}.png")
 }
 
-fn save(app: &AppHandle, entries: &[Entry]) {
-    let result = dir(app).and_then(|d| {
-        let json = serde_json::to_string(entries).map_err(|e| e.to_string())?;
-        fs::write(d.join(INDEX_FILE), json).map_err(|e| e.to_string())
-    });
-    if let Err(e) = result {
+fn write_index(dir: &Path, entries: &[Entry]) -> Result<(), String> {
+    let json = serde_json::to_vec(entries).map_err(|e| e.to_string())?;
+    let temp = dir.join(INDEX_TEMP_FILE);
+    fs::write(&temp, json).map_err(|e| e.to_string())?;
+    fs::rename(&temp, dir.join(INDEX_FILE)).map_err(|e| e.to_string())
+}
+
+fn save(app: &AppHandle, entries: &mut Vec<Entry>) {
+    if let Err(e) = prune_and_save(app, entries, true) {
         log::error!("history not saved: {e}");
     }
     let _ = app.emit(CHANGED_EVENT, ());
 }
 
-/// Removes entries older than the configured days and beyond the maximum
-/// count (pinned ones stay), including their image files.
-fn prune(app: &AppHandle, entries: &mut Vec<Entry>) {
+/// Applies the age and count limits in newest-first order.
+fn prune(entries: &mut Vec<Entry>, oldest: i64, max: usize, dir: &Path) {
+    let mut kept_unpinned = 0;
+    entries.retain(|e| {
+        if e.pinned {
+            return true;
+        }
+        if e.time >= oldest && kept_unpinned < max {
+            kept_unpinned += 1;
+            return true;
+        }
+        if e.kind == Kind::Image
+            && let Err(e) = fs::remove_file(dir.join(image_file(e.id)))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            // Keep the index entry so a later cleanup can retry the deletion.
+            log::warn!("expired history image not removed: {e}");
+            return true;
+        }
+        false
+    });
+}
+
+fn prune_and_save(
+    app: &AppHandle,
+    entries: &mut Vec<Entry>,
+    save_unchanged: bool,
+) -> Result<bool, String> {
     let settings = crate::settings::load(app);
     let oldest = now() - i64::from(settings.history_days) * 24 * 60 * 60 * 1000;
-    let mut kept_unpinned = 0;
-    let max = settings.history_max as usize;
-    let dir = dir(app).ok();
-    entries.retain(|e| {
-        let keep = e.pinned || (e.time >= oldest && kept_unpinned < max);
-        if keep && !e.pinned {
-            kept_unpinned += 1;
+    prune_index(
+        &dir(app)?,
+        entries,
+        oldest,
+        settings.history_max as usize,
+        save_unchanged,
+    )
+}
+
+fn prune_index(
+    dir: &Path,
+    entries: &mut Vec<Entry>,
+    oldest: i64,
+    max: usize,
+    save_unchanged: bool,
+) -> Result<bool, String> {
+    let mut retained = entries.clone();
+    prune(&mut retained, oldest, max, dir);
+    let changed = retained.len() != entries.len();
+    if changed || save_unchanged {
+        write_index(dir, &retained)?;
+        *entries = retained;
+    }
+    Ok(changed)
+}
+
+/// Reapplies retention, including when clipboard monitoring is disabled.
+pub fn cleanup(app: &AppHandle) {
+    let state = app.state::<HistoryState>();
+    let result = prune_and_save(app, &mut state.entries.lock().unwrap(), false);
+    match result {
+        Ok(true) => {
+            let _ = app.emit(CHANGED_EVENT, ());
         }
-        if !keep
-            && e.kind == Kind::Image
-            && let Some(dir) = &dir
-        {
-            let _ = fs::remove_file(dir.join(image_file(e.id)));
-        }
-        keep
-    });
+        Ok(false) => {}
+        Err(e) => log::error!("history cleanup not saved: {e}"),
+    }
 }
 
 /// Loads the saved history and starts watching the clipboard.
 pub fn start(app: &AppHandle) {
-    let mut entries: Vec<Entry> = dir(app)
+    let entries: Vec<Entry> = dir(app)
         .ok()
         .and_then(|d| fs::read_to_string(d.join(INDEX_FILE)).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    prune(app, &mut entries);
     *app.state::<HistoryState>().entries.lock().unwrap() = entries;
+    cleanup(app);
 
     let app = app.clone();
     thread::Builder::new()
@@ -154,8 +205,13 @@ pub fn start(app: &AppHandle) {
 
 fn watch(app: AppHandle) {
     let mut last = platform::change_count();
+    let mut last_cleanup = Instant::now();
     loop {
         thread::sleep(POLL);
+        if last_cleanup.elapsed() >= CLEANUP_INTERVAL {
+            cleanup(&app);
+            last_cleanup = Instant::now();
+        }
         let count = platform::change_count();
         if count == last {
             continue;
@@ -259,8 +315,7 @@ fn add(app: &AppHandle, entry: Entry, image: Option<image::RgbaImage>) {
         entries.insert(0, entry);
     }
     log::debug!("history: {:?} entry recorded", entries[0].kind);
-    prune(app, &mut entries);
-    save(app, &entries);
+    save(app, &mut entries);
 }
 
 /// PNG of an image entry, for the `pasta://` protocol.
@@ -325,7 +380,7 @@ pub fn history_pin(app: AppHandle, id: u64, pinned: bool) {
     if let Some(e) = entries.iter_mut().find(|e| e.id == id) {
         e.pinned = pinned;
     }
-    save(&app, &entries);
+    save(&app, &mut entries);
 }
 
 #[tauri::command]
@@ -340,7 +395,7 @@ pub fn history_delete(app: AppHandle, id: u64) {
             let _ = fs::remove_file(d.join(image_file(e.id)));
         }
     }
-    save(&app, &entries);
+    save(&app, &mut entries);
 }
 
 /// Deletes all entries that aren't pinned.
@@ -358,7 +413,46 @@ pub fn history_clear(app: AppHandle) {
         }
         e.pinned
     });
-    save(&app, &entries);
+    save(&app, &mut entries);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_updates_the_saved_index_and_removes_expired_images() {
+        let dir =
+            std::env::temp_dir().join(format!("pasta-history-{}-{}", std::process::id(), now()));
+        fs::create_dir(&dir).unwrap();
+        let entry = |id, time, kind, pinned| Entry {
+            id,
+            time,
+            pinned,
+            ..new_entry(kind, format!("entry {id}"))
+        };
+        let mut entries = vec![
+            entry(1, 200, Kind::Text, false),
+            entry(2, 150, Kind::Text, false),
+            entry(3, 80, Kind::Text, false),
+            entry(4, 70, Kind::Image, false),
+            entry(5, 60, Kind::Image, true),
+        ];
+        write_index(&dir, &entries).unwrap();
+        for id in [4, 5] {
+            fs::write(dir.join(image_file(id)), b"image").unwrap();
+        }
+
+        assert!(prune_index(&dir, &mut entries, 100, 1, false).unwrap());
+        assert_eq!(entries.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 5]);
+        let saved: Vec<Entry> =
+            serde_json::from_slice(&fs::read(dir.join(INDEX_FILE)).unwrap()).unwrap();
+        assert_eq!(saved.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 5]);
+        assert!(!dir.join(image_file(4)).exists());
+        assert!(dir.join(image_file(5)).exists());
+        assert!(!prune_index(&dir, &mut entries, 100, 1, false).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 // ---------------------------------------------------------------- macOS ---

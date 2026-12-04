@@ -123,10 +123,14 @@ impl ImageStore {
     }
 
     pub fn set_annotations(&self, id: u32, json: String) {
-        self.annotations
-            .lock()
-            .expect("store poisoned")
-            .insert(id, json);
+        // A debounced save can arrive after this capture was evicted or removed.
+        let captures = self.captures.lock().expect("store poisoned");
+        if captures.contains(&id) {
+            self.annotations
+                .lock()
+                .expect("store poisoned")
+                .insert(id, json);
+        }
     }
 
     pub fn annotations(&self, id: u32) -> Option<String> {
@@ -202,6 +206,7 @@ mod tests {
         assert_eq!(kept.len(), MAX_CAPTURES);
         assert_eq!(kept.first(), Some(&rest[1]));
         assert!(store.get(&capture_path(first)).is_none());
+        store.set_annotations(first, "[]".into());
         assert!(store.annotations(first).is_none());
     }
 

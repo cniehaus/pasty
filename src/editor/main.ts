@@ -150,7 +150,8 @@ const builtinChoices: StampChoice[] = BUILTIN_STAMPS.map((b) => ({ ...b, folder:
 let stampGroups: { title: string; choices: readonly StampChoice[] }[] = [{ title: "", choices: builtinChoices }];
 let stampChoices: StampChoice[] = [...builtinChoices];
 
-const docs: Doc[] = [];
+let docs: Doc[] = [];
+let captureSync = Promise.resolve();
 let doc: Doc | null = null;
 let canvas: AnnotationCanvas | null = null;
 let tool: Tool = "marker";
@@ -564,16 +565,36 @@ function switchTo(next: Doc | null) {
 }
 
 async function removeDoc(id: number) {
-  const index = docs.findIndex((d) => d.id === id);
-  if (index < 0) return;
   await invoke("remove_capture", { id });
-  const [removed] = docs.splice(index, 1);
-  if (removed === doc) {
-    doc = null; // already gone; nothing to save
-    switchTo(docs[Math.min(index, docs.length - 1)] ?? null);
-  } else {
-    renderStrip();
-  }
+  await syncCaptures(false);
+}
+
+/** Reuse the loaded documents (including undo history) still in the Rust store. */
+function syncCaptures(selectNewest: boolean) {
+  // Loading an image can outlast the next capture or removal.
+  captureSync = captureSync.then(async () => {
+    const ids = await invoke<number[]>("list_captures");
+    const nextDocs: Doc[] = [];
+    for (const id of ids) {
+      try {
+        nextDocs.push(docs.find((d) => d.id === id) ?? await loadDoc(id));
+      } catch (e) {
+        toast(`Aufnahme konnte nicht geladen werden: ${e}`, true);
+      }
+    }
+
+    const previousIndex = doc ? docs.indexOf(doc) : 0;
+    docs = nextDocs;
+    const index = selectNewest ? docs.length - 1 : Math.min(previousIndex, docs.length - 1);
+    const next = !selectNewest && doc && docs.includes(doc) ? doc : docs[index] ?? null;
+    if (!next || next !== doc) {
+      switchTo(next);
+    } else {
+      updatePanels();
+      renderStrip();
+    }
+  }).catch((e) => toast(`Aufnahmen konnten nicht geladen werden: ${e}`, true));
+  return captureSync;
 }
 
 /** Persists annotations and refreshes the thumbnail, debounced. */
@@ -1444,26 +1465,8 @@ async function init() {
   void loadStampTemplates().catch((e) => toast(`Textbausteine konnten nicht geladen werden: ${e}`, true));
   await listen("settings-changed", () => void loadStampTemplates());
 
-  // Captures arriving while the editor is open.
-  await listen<number>("capture-added", async (event) => {
-    try {
-      const d = await loadDoc(event.payload);
-      docs.push(d);
-      switchTo(d);
-    } catch (e) {
-      toast(`Aufnahme konnte nicht geladen werden: ${e}`, true);
-    }
-  });
-
-  const ids = await invoke<number[]>("list_captures");
-  for (const id of ids) {
-    try {
-      docs.push(await loadDoc(id));
-    } catch (e) {
-      toast(`Aufnahme konnte nicht geladen werden: ${e}`, true);
-    }
-  }
-  switchTo(docs[docs.length - 1] ?? null);
+  await listen("capture-added", () => void syncCaptures(true));
+  await syncCaptures(true);
 
   setupZoom();
   window.addEventListener("resize", () => {
