@@ -256,12 +256,13 @@ function resetCrop() {
 function applyCrop() {
   if (!cropping || !doc) return;
   const r = cropping.rect;
-  const returnTo = cropping.returnTo;
   const whole = r.x <= 0 && r.y <= 0 && r.width >= doc.image.naturalWidth && r.height >= doc.image.naturalHeight;
   const rest = annotations().filter((a) => a.kind !== "crop");
   endCrop();
   commit(whole ? rest : [...rest, { kind: "crop", id: newId(), ...r, color: "#000000", size: "m" }]);
-  setTool(returnTo);
+  // Afterwards the user looks at the result; returning to the tool used
+  // before (e.g. Unkenntlich) felt like a jump. Cancelling still returns.
+  setTool("select");
 }
 
 function cancelCrop() {
