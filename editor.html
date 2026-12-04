@@ -19,6 +19,24 @@
         <button id="redo" class="icon" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen">
           <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" /></svg>
         </button>
+        <div class="help">
+          <button id="rotate" class="icon" title="Drehen" aria-label="Drehen" aria-haspopup="menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><rect x="4" y="10" width="10" height="10" rx="1.5" /><path d="M10 4h4a6 6 0 016 6v1M17.5 8.5L20 11l2.5-2.5" /></svg>
+          </button>
+          <div class="help-menu orient-menu" id="rotate-menu" role="menu" hidden>
+            <button role="menuitem" data-orient="left"><span>Nach links drehen</span><span class="keys" data-keys="L"></span></button>
+            <button role="menuitem" data-orient="right"><span>Nach rechts drehen</span><span class="keys" data-keys="R"></span></button>
+          </div>
+        </div>
+        <div class="help">
+          <button id="flip" class="icon" title="Spiegeln" aria-label="Spiegeln" aria-haspopup="menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2.5" /><path d="M9 6L3 18h6zM15 6l6 12h-6z" /></svg>
+          </button>
+          <div class="help-menu orient-menu" id="flip-menu" role="menu" hidden>
+            <button role="menuitem" data-orient="flipH"><span>Waagerecht spiegeln</span></button>
+            <button role="menuitem" data-orient="flipV"><span>Senkrecht spiegeln</span></button>
+          </div>
+        </div>
       </div>
       <div class="doc-title">
         <span id="doc-title"></span>

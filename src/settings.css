@@ -98,6 +98,7 @@ h4 {
   color: var(--muted);
 }
 
+.copy-size select,
 .add-profile select {
   box-sizing: border-box;
   width: 100%;
@@ -107,4 +108,11 @@ h4 {
   background: var(--surface);
   color: inherit;
   font: inherit;
+}
+
+.copy-size {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 360px;
 }

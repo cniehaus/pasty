@@ -48,6 +48,10 @@ pub struct Settings {
     /// starten" in the menus.
     #[serde(default)]
     pub debug_mode: bool,
+    /// Size of copied and shared images: 0 = as captured, -1 = screen
+    /// size (Retina captures halved), else the longer side at most.
+    #[serde(default)]
+    pub copy_max_size: i32,
 }
 
 fn history_days() -> u32 {
@@ -73,6 +77,7 @@ impl Default for Settings {
             history_days: history_days(),
             history_max: history_max(),
             debug_mode: false,
+            copy_max_size: 0,
             history_excluded: Vec::new(),
             welcome_shown: false,
             shortcuts: Default::default(),

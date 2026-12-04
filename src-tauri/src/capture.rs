@@ -10,7 +10,7 @@ use xcap::Monitor;
 
 /// Monitor bounds in native desktop coordinates: points on macOS,
 /// physical pixels on Windows.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MonitorBounds {
     pub x: i32,
     pub y: i32,
@@ -69,6 +69,21 @@ pub fn snapshot_all_monitors(app: &AppHandle) -> Result<(Vec<Snapshot>, usize), 
         })
         .unwrap_or(0);
     Ok((snapshots, focused))
+}
+
+/// Captures the monitor at exactly these bounds; None if there is none
+/// (disconnected, or its resolution changed).
+pub fn snapshot_monitor_at(bounds: MonitorBounds) -> Result<Option<Snapshot>, String> {
+    for monitor in Monitor::all().map_err(err)? {
+        let same = monitor.x().ok() == Some(bounds.x)
+            && monitor.y().ok() == Some(bounds.y)
+            && monitor.width().ok() == Some(bounds.width)
+            && monitor.height().ok() == Some(bounds.height);
+        if same {
+            return snapshot(&monitor).map(Some);
+        }
+    }
+    Ok(None)
 }
 
 fn snapshot(monitor: &Monitor) -> Result<Snapshot, String> {

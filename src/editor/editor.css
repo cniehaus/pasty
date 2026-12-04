@@ -197,6 +197,21 @@ kbd {
   white-space: nowrap;
 }
 
+.orient-menu {
+  left: 0;
+  right: auto;
+}
+
+.orient-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.orient-menu .keys {
+  color: var(--muted);
+}
+
 .help-menu hr {
   border: none;
   border-top: 1px solid var(--panel-line);

@@ -27,6 +27,18 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [x] macOS: Während der Editor offen ist, Dock-Symbol und eigene Menüleiste
       (Über Pasta, Bearbeiten, Fenster) und Erreichbarkeit per ⌘-Tab
 - [ ] **Scrollende Aufnahme** – bewusst zuletzt (am aufwändigsten)
+- [ ] **Anleitung aus mehreren Aufnahmen** (wie Screenpresso „Document Generator“):
+      Aufnahmen auswählen, je ein Satz dazu → Dokument „Schritt 1, 2, 3 …“ als PDF/Word
+- [x] **Bild für Mails verkleinern** beim Kopieren/Teilen (längste Seite begrenzen)
+- [x] **Letzten Bereich erneut aufnehmen** (eigenes Kürzel, ohne neu zu markieren)
+- [x] **Drehen und Spiegeln** im Editor
+- [ ] **Effekte** für das ganze Bild: Schatten, Rahmen, abgerundete Ecken, abgerissene Kante
+- [ ] **Mauszeiger mit aufnehmen** (Einstellung)
+- [ ] **Freihand-Stift** und **gefülltes Rechteck** (abdecken, z. B. mit Weiß)
+- [ ] **Sofort-Aktion nach der Aufnahme** (Einstellung): Editor öffnen / direkt kopieren / direkt speichern
+- [ ] **Dateinamen-Muster** (z. B. `{Datum} {Fenstertitel}.png`) und automatisch speichern
+- [ ] Nische: Farbpipette, Lineal/Maße messen, Wasserzeichen
+- [ ] Bild aus dem Editor in andere Programme **ziehen** (Drag & Drop; vorerst zurückgestellt)
 
 ## Textbausteine und Einfügen
 

@@ -139,6 +139,8 @@ export interface Settings {
   debugMode: boolean;
   /** Apps whose copies are not recorded in the history. */
   historyExcluded: AppInfo[];
+  /** Copied/shared images: 0 = as captured, -1 = screen size, else the longer side at most. */
+  copyMaxSize: number;
 }
 
 /** A running app (apps.rs): bundle id on macOS, program name on Windows. */

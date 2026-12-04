@@ -20,6 +20,8 @@ pub const MAX_CAPTURES: usize = 20;
 /// Full-monitor snapshot shown in a selection overlay (one per monitor).
 pub struct FrozenScreen {
     pub image: RgbaImage,
+    /// Where the monitor is, to capture the same region again later.
+    pub bounds: crate::capture::MonitorBounds,
     /// Windows visible when the screen was frozen, front to back.
     pub windows: Vec<WindowRegion>,
 }
@@ -208,6 +210,12 @@ mod tests {
         let store = ImageStore::default();
         let screen = |w| FrozenScreen {
             image: RgbaImage::new(w, 2),
+            bounds: crate::capture::MonitorBounds {
+                x: 0,
+                y: 0,
+                width: w,
+                height: 2,
+            },
             windows: Vec::new(),
         };
         store.set_frozen(vec![screen(2), screen(3)], vec![vec![0], vec![1]]);

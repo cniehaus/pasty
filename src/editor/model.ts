@@ -124,6 +124,19 @@ export interface Crop extends Base {
   height: number;
 }
 
+/** Affine transform in canvas order (a, b, c, d, e, f). */
+export type Matrix = [number, number, number, number, number, number];
+
+/**
+ * Rotation/mirroring of the capture (orientation.ts): maps original image
+ * pixels to shown ones. Not drawn; at most one per document; missing =
+ * as captured. All other coordinates are in the shown image.
+ */
+export interface Orientation extends Base {
+  kind: "orient";
+  matrix: Matrix;
+}
+
 /** Highlighter stroke over an area; drawn with "multiply" so text stays dark. */
 export interface Highlight extends Base {
   kind: "highlight";
@@ -159,6 +172,7 @@ export type Annotation =
   | Redaction
   | Spotlight
   | Crop
+  | Orientation
   | Highlight
   | Stamp;
 /** Annotations described by a rectangle (x, y, width, height). */
@@ -177,6 +191,7 @@ export const STYLE_KEYS: Record<Kind, readonly (keyof Style)[]> = {
   redact: ["color", "size", "redactMode"],
   spotlight: ["size", "shape"],
   crop: [],
+  orient: [],
   highlight: ["highlightColor"],
   stamp: ["color", "size", "stampText", "stampVars", "stampBackground"],
 };

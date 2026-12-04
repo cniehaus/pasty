@@ -33,6 +33,7 @@ import {
   textFontSize,
 } from "./model";
 import { render as renderSnippet } from "../snippet-model";
+import { type Picture, pictureSize } from "./orientation";
 
 export const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 export const TEXT_LINE_HEIGHT = 1.2;
@@ -134,6 +135,8 @@ export class AnnotationCanvas {
   private available = { width: 1, height: 1 };
   /** Part of the image shown and exported (the crop, or all of it). */
   private region: Rect;
+  private readonly imageWidth: number;
+  private readonly imageHeight: number;
   /** Interactive crop frame while the crop tool is active. */
   private cropUi: {
     group: Konva.Group;
@@ -145,16 +148,19 @@ export class AnnotationCanvas {
 
   constructor(
     container: HTMLDivElement,
-    private readonly image: HTMLImageElement,
+    private readonly image: Picture,
     readonly pixelRatio: number,
     private readonly callbacks: CanvasCallbacks,
   ) {
     this.stage = new Konva.Stage({ container, width: 1, height: 1 });
-    this.region = { x: 0, y: 0, width: image.naturalWidth, height: image.naturalHeight };
+    const size = pictureSize(image);
+    this.imageWidth = size.width;
+    this.imageHeight = size.height;
+    this.region = { x: 0, y: 0, width: size.width, height: size.height };
 
     this.blurNode = new Konva.Image({ image: undefined, visible: false, listening: false });
     this.baseLayer.add(
-      new Konva.Image({ image, width: image.naturalWidth, height: image.naturalHeight, listening: false }),
+      new Konva.Image({ image, width: size.width, height: size.height, listening: false }),
       this.blurNode,
       this.redactGroup,
       this.highlightGroup,
@@ -241,7 +247,7 @@ export class AnnotationCanvas {
   }
 
   private fullImage(): Rect {
-    return { x: 0, y: 0, width: this.image.naturalWidth, height: this.image.naturalHeight };
+    return { x: 0, y: 0, width: this.imageWidth, height: this.imageHeight };
   }
 
   /** While cropping the whole image is shown, otherwise the crop. */
@@ -311,7 +317,7 @@ export class AnnotationCanvas {
       ...annotations.filter((a) => a.kind !== "magnifier"),
     ];
     for (const a of ordered) {
-      if (a.id === hiddenId || a.kind === "crop") continue;
+      if (a.id === hiddenId || a.kind === "crop" || a.kind === "orient") continue;
       const node = this.createNode(a);
       node.draggable(true);
       // Show where things can be grabbed.
@@ -375,7 +381,8 @@ export class AnnotationCanvas {
   }
 
   /** Renders the annotated image at full resolution. */
-  async exportPng(): Promise<Blob> {
+  /** The result as PNG; `scale` < 1 makes it smaller (e.g. for mails). */
+  async exportPng(scale = 1): Promise<Blob> {
     const r = this.region;
     this.uiLayer.visible(false);
     this.backdropLayer.visible(false);
@@ -383,7 +390,7 @@ export class AnnotationCanvas {
     this.stage.size({ width: r.width, height: r.height });
     this.stage.position({ x: -r.x, y: -r.y });
     try {
-      const canvas = this.stage.toCanvas({ pixelRatio: 1 });
+      const canvas = downscale(this.stage.toCanvas({ pixelRatio: 1 }), scale);
       return await new Promise((resolve, reject) =>
         canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("export failed"))), "image/png"),
       );
@@ -392,6 +399,15 @@ export class AnnotationCanvas {
       this.uiLayer.visible(true);
       this.backdropLayer.visible(true);
     }
+  }
+
+  /** Drawn area of an annotation, in image pixels (null if not drawn). */
+  boundsOf(id: string): Rect | null {
+    for (const layer of [this.annotationLayer, this.redactGroup, this.highlightGroup]) {
+      const node = layer.getChildren().find((n) => n.id() === id);
+      if (node) return node.getClientRect({ relativeTo: layer as Konva.Container });
+    }
+    return null;
   }
 
   // --------------------------------------------------------- cropping ---
@@ -746,7 +762,7 @@ export class AnnotationCanvas {
 
   private drawMagnifier(group: Konva.Group, m: Magnifier): void {
     group.position({ x: m.x, y: m.y });
-    const { naturalWidth: w, naturalHeight: h } = this.image;
+    const [w, h] = [this.imageWidth, this.imageHeight];
     const ring = strokeWidth(m.size, this.pixelRatio);
 
     const lens = new Konva.Group({
@@ -910,7 +926,7 @@ export class AnnotationCanvas {
     const opacity = Math.max(...this.spotlights.map((s) => dimOpacity(s.spot.size)));
     ctx.save();
     ctx.fillStyle = `rgba(0, 0, 0, ${opacity})`;
-    ctx.fillRect(0, 0, this.image.naturalWidth, this.image.naturalHeight);
+    ctx.fillRect(0, 0, this.imageWidth, this.imageHeight);
     ctx.globalCompositeOperation = "destination-out";
     ctx.fillStyle = "#000";
     for (const { node, spot } of this.spotlights) {
@@ -933,8 +949,8 @@ export class AnnotationCanvas {
     let canvas = this.cache.get(key);
     if (!canvas) {
       canvas = document.createElement("canvas");
-      canvas.width = this.image.naturalWidth;
-      canvas.height = this.image.naturalHeight;
+      canvas.width = this.imageWidth;
+      canvas.height = this.imageHeight;
       draw(canvas.getContext("2d")!);
       this.cache.set(key, canvas);
     }
@@ -943,7 +959,7 @@ export class AnnotationCanvas {
 
   /** Whole image processed with a redaction's mode and strength. */
   private redactedImage(r: Redaction): HTMLCanvasElement {
-    const { naturalWidth: w, naturalHeight: h } = this.image;
+    const [w, h] = [this.imageWidth, this.imageHeight];
     if (r.redactMode === "pixelate") {
       const block = pixelBlockSize(r.size, this.pixelRatio);
       return this.derived(`pixelate:${block}`, (ctx) => {
@@ -969,8 +985,8 @@ export class AnnotationCanvas {
       return;
     }
     const canvas = document.createElement("canvas");
-    canvas.width = this.image.naturalWidth;
-    canvas.height = this.image.naturalHeight;
+    canvas.width = this.imageWidth;
+    canvas.height = this.imageHeight;
     const ctx = canvas.getContext("2d")!;
     ctx.drawImage(this.image, 0, 0);
     for (const r of redactions) {
@@ -984,7 +1000,7 @@ export class AnnotationCanvas {
     this.base = { key, canvas };
   }
 
-  private baseImage(): HTMLImageElement | HTMLCanvasElement {
+  private baseImage(): Picture {
     return this.base?.canvas ?? this.image;
   }
 
@@ -1151,9 +1167,30 @@ export class AnnotationCanvas {
  * (close to a Gaussian) on a moderately downscaled copy. Done in JS because
  * WebKit ignores `ctx.filter`.
  */
+/**
+ * Smaller copy (unchanged if `scale` ≥ 1). Halves step by step, which
+ * looks much sharper than one big step.
+ */
+function downscale(source: HTMLCanvasElement, scale: number): HTMLCanvasElement {
+  if (!(scale > 0 && scale < 1)) return source;
+  const targetWidth = Math.max(1, Math.round(source.width * scale));
+  const targetHeight = Math.max(1, Math.round(source.height * scale));
+  let current = source;
+  while (current.width > targetWidth || current.height > targetHeight) {
+    const next = document.createElement("canvas");
+    next.width = Math.max(targetWidth, Math.round(current.width / 2));
+    next.height = Math.max(targetHeight, Math.round(current.height / 2));
+    const ctx = next.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(current, 0, 0, next.width, next.height);
+    current = next;
+  }
+  return current;
+}
+
 function drawBlurred(
   ctx: CanvasRenderingContext2D,
-  source: HTMLImageElement | HTMLCanvasElement,
+  source: Picture,
   radius: number,
 ): void {
   const { width, height } = ctx.canvas;

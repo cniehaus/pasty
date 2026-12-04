@@ -11,7 +11,10 @@
 //!    all overlays.
 
 use std::{
-    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -38,6 +41,14 @@ pub struct OverlayState {
     generation: AtomicU64,
     /// Index of the overlay that gets the keyboard focus.
     focused: AtomicUsize,
+    /// Monitor and region of the last selection, for "capture again".
+    last: Mutex<Option<(MonitorBounds, Region)>>,
+}
+
+impl OverlayState {
+    fn remember(&self, bounds: MonitorBounds, region: Region) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((bounds, region));
+    }
 }
 
 /// Checks the permission and claims the capture slot; false if a capture
@@ -67,6 +78,41 @@ pub fn capture_full_screen(app: &AppHandle) {
     std::thread::spawn(move || {
         let result = capture::snapshot_monitor_under_cursor(&app)
             .and_then(|snapshot| editor::open_capture(&app, &snapshot.image));
+        app.state::<OverlayState>()
+            .busy
+            .store(false, Ordering::Release);
+        if let Err(e) = result {
+            notice::error(&app, "Aufnahme fehlgeschlagen", &e);
+        }
+    });
+}
+
+/// Captures the region selected last time again, without the overlay.
+/// Without one (nothing selected since the start) it starts a normal
+/// selection.
+pub fn capture_last_region(app: &AppHandle) {
+    let last = *app
+        .state::<OverlayState>()
+        .last
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Some((bounds, region)) = last else {
+        start(app);
+        return;
+    };
+    if !begin(app) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let result = capture::snapshot_monitor_at(bounds).and_then(|snapshot| {
+            let snapshot = snapshot.ok_or(
+                "Der Bildschirm der letzten Aufnahme ist nicht mehr da oder hat eine andere Auflösung. \
+                 Bitte den Bereich neu auswählen.",
+            )?;
+            let image = capture::crop(&snapshot.image, region)?;
+            editor::open_capture(&app, &image)
+        });
         app.state::<OverlayState>()
             .busy
             .store(false, Ordering::Release);
@@ -174,6 +220,7 @@ fn freeze_and_open(app: &AppHandle) -> Result<(), String> {
         .into_iter()
         .map(|snapshot| FrozenScreen {
             windows: window_regions(&snapshot, &windows),
+            bounds: snapshot.bounds,
             image: snapshot.image,
         })
         .collect();
@@ -357,6 +404,7 @@ pub async fn finish_window(
 
     // Pasta's own windows (webviews) may come out black when captured on
     // their own; the frozen screen shows them as they were.
+    app.state::<OverlayState>().remember(frozen.bounds, region);
     let own = frozen.windows.iter().any(|w| w.id == id && w.own);
     let image = if own {
         capture::crop(&frozen.image, region)?
@@ -384,6 +432,7 @@ pub async fn finish_selection(
         .ok_or("no frozen screen")?;
     close(&app);
 
+    app.state::<OverlayState>().remember(frozen.bounds, region);
     let image = capture::crop(&frozen.image, region)?;
     editor::open_capture(&app, &image)
 }

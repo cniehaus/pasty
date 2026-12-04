@@ -8,6 +8,17 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { storedImageUrl } from "../images";
 import { AnnotationCanvas, FONT_FAMILY, TEXT_LINE_HEIGHT, textPadding, type Point } from "./canvas";
 import { History } from "./history";
+import {
+  type OrientOp,
+  type Picture,
+  compose,
+  isIdentity,
+  opMatrix,
+  orientationOf,
+  orientedPicture,
+  pictureSize,
+  transformAnnotation,
+} from "./orientation";
 import { askFields } from "../fields-dialog";
 import { formatShortcut } from "../shortcut-format";
 import {
@@ -68,12 +79,17 @@ import {
   translate,
 } from "./model";
 
-type Tool = "select" | Kind;
+type Tool = "select" | Exclude<Kind, "orient">;
 
 /** One capture with its annotations and undo history. */
 interface Doc {
   id: number;
-  image: HTMLImageElement;
+  /** The capture as taken. */
+  original: HTMLImageElement;
+  /** The capture as shown: rotated/mirrored per `orientationOf`. */
+  image: Picture;
+  /** Orientation `image` was made for (JSON of the matrix). */
+  imageKey: string;
   history: History<readonly Annotation[]>;
   selectedId: string | null;
   thumb: string;
@@ -160,7 +176,59 @@ function selected(): Annotation | undefined {
 
 /** The whole image, in image pixels. */
 function imageArea(): Rect {
-  return { x: 0, y: 0, width: doc?.image.naturalWidth ?? 0, height: doc?.image.naturalHeight ?? 0 };
+  return { x: 0, y: 0, ...(doc ? pictureSize(doc.image) : { width: 0, height: 0 }) };
+}
+
+/** Orientation the current canvas was built for. */
+let canvasKey = "";
+
+/** Brings the shown picture and canvas in line with the orientation entry (after rotating, undo, redo). */
+function syncOrientation() {
+  if (!doc) return;
+  const matrix = orientationOf(annotations());
+  const key = JSON.stringify(matrix);
+  if (doc.imageKey !== key) {
+    doc.image = orientedPicture(doc.original, matrix);
+    doc.imageKey = key;
+  }
+  if (canvasKey !== key) createCanvas(doc);
+}
+
+function createCanvas(d: Doc) {
+  canvas?.destroy();
+  canvas = new AnnotationCanvas(stageEl, d.image, window.devicePixelRatio, {
+    onBackgroundClick,
+    onSelect: select,
+    onTranslate,
+    onUpdate: update,
+    onEditText,
+    onDraw,
+  });
+  canvasKey = d.imageKey;
+  canvas.tool = tool;
+  updateDraftFactory();
+  layout();
+}
+
+/** Rotates or mirrors the capture together with everything drawn on it. */
+function orient(op: OrientOp) {
+  if (!doc || !canvas) return;
+  finishEditing();
+  if (cropping) applyCrop();
+  const c = canvas;
+  const { width, height } = pictureSize(doc.image);
+  const step = opMatrix(op, width, height);
+  const matrix = compose(step, orientationOf(annotations()));
+  const moved = annotations()
+    .filter((a) => a.kind !== "orient")
+    .map((a) => transformAnnotation(a, step, c.boundsOf(a.id)));
+  const next: Annotation[] = isIdentity(matrix)
+    ? moved
+    : [...moved, { kind: "orient", id: newId(), x: 0, y: 0, color: "#000000", size: "m", matrix }];
+  // The new size must be known before committing (magnifiers are kept inside).
+  doc.image = orientedPicture(doc.original, matrix);
+  doc.imageKey = JSON.stringify(matrix);
+  commit(next);
 }
 
 function commit(next: readonly Annotation[]) {
@@ -181,6 +249,7 @@ function update(id: string, change: Partial<Annotation> | Partial<Style>) {
 }
 
 function refresh() {
+  syncOrientation();
   if (doc && doc.selectedId && !selected()) doc.selectedId = null;
   canvas?.render(annotations(), doc?.selectedId ?? null, editing?.isNew ? undefined : editing?.draft.id);
   updatePanels();
@@ -218,7 +287,7 @@ function startCrop(returnTo: Tool) {
   if (!canvas || !doc) return;
   doc.selectedId = null;
   const existing = cropOf(annotations());
-  const full = { x: 0, y: 0, width: doc.image.naturalWidth, height: doc.image.naturalHeight };
+  const full = imageArea();
   const initial = existing ? { x: existing.x, y: existing.y, width: existing.width, height: existing.height } : full;
   cropping = { rect: initial, ratio: null, returnTo: returnTo === "crop" ? "select" : returnTo };
   canvas.startCrop(initial, (r) => {
@@ -240,7 +309,7 @@ function endCrop() {
 function setCropRatio(ratio: number | "original" | null) {
   if (!cropping || !canvas || !doc) return;
   cropping.ratio = ratio;
-  const full = { x: 0, y: 0, width: doc.image.naturalWidth, height: doc.image.naturalHeight };
+  const full = imageArea();
   const value = ratio === "original" ? full.width / full.height : ratio;
   canvas.setCrop(value ? fitRatio(cropping.rect, value, full) : cropping.rect, value);
   updateCropBar();
@@ -249,14 +318,15 @@ function setCropRatio(ratio: number | "original" | null) {
 function resetCrop() {
   if (!cropping || !canvas || !doc) return;
   cropping.ratio = null;
-  canvas.setCrop({ x: 0, y: 0, width: doc.image.naturalWidth, height: doc.image.naturalHeight }, null);
+  canvas.setCrop(imageArea(), null);
   updateCropBar();
 }
 
 function applyCrop() {
   if (!cropping || !doc) return;
   const r = cropping.rect;
-  const whole = r.x <= 0 && r.y <= 0 && r.width >= doc.image.naturalWidth && r.height >= doc.image.naturalHeight;
+  const full = imageArea();
+  const whole = r.x <= 0 && r.y <= 0 && r.width >= full.width && r.height >= full.height;
   const rest = annotations().filter((a) => a.kind !== "crop");
   endCrop();
   commit(whole ? rest : [...rest, { kind: "crop", id: newId(), ...r, color: "#000000", size: "m" }]);
@@ -457,7 +527,16 @@ async function loadDoc(id: number): Promise<Doc> {
       saved = [];
     }
   }
-  return { id, image, history: new History<readonly Annotation[]>(saved), selectedId: null, thumb: image.src };
+  const matrix = orientationOf(saved);
+  return {
+    id,
+    original: image,
+    image: orientedPicture(image, matrix),
+    imageKey: JSON.stringify(matrix),
+    history: new History<readonly Annotation[]>(saved),
+    selectedId: null,
+    thumb: image.src,
+  };
 }
 
 function switchTo(next: Doc | null) {
@@ -469,26 +548,17 @@ function switchTo(next: Doc | null) {
   flushSave();
   canvas?.destroy();
   canvas = null;
+  canvasKey = "";
   doc = next;
 
   $("#empty").hidden = !!next;
   stageEl.hidden = !next;
-  if (next) {
-    canvas = new AnnotationCanvas(stageEl, next.image, window.devicePixelRatio, {
-      onBackgroundClick,
-      onSelect: select,
-      onTranslate,
-      onUpdate: update,
-      onEditText,
-      onDraw,
-    });
-    canvas.tool = tool;
-    updateDraftFactory();
-    layout();
-  }
+  if (next) createCanvas(next);
   refresh();
-  if (canvas && next && next.history.present.length > 0) {
-    next.thumb = canvas.thumbnail(THUMB_SIZE.width, THUMB_SIZE.height);
+  // createCanvas() set it (TypeScript still assumes null from above).
+  const created = canvas as AnnotationCanvas | null;
+  if (created && next && next.history.present.length > 0) {
+    next.thumb = created.thumbnail(THUMB_SIZE.width, THUMB_SIZE.height);
   }
   renderStrip();
 }
@@ -785,12 +855,25 @@ function finishEditing() {
 
 // --------------------------------------------------------------- output ---
 
-async function renderPng(): Promise<Uint8Array> {
+/** The result as PNG; `forMail` applies the size setting (copying, sharing). */
+async function renderPng(forMail = false): Promise<Uint8Array> {
   // An open crop frame is what the user sees as the result; take it over.
   if (cropping) applyCrop();
   if (!canvas) throw new Error("Keine Aufnahme geöffnet");
-  const blob = await canvas.exportPng();
+  const scale = forMail ? outputScale((await getSettings().catch(() => null))?.copyMaxSize ?? 0) : 1;
+  const blob = await canvas.exportPng(scale);
   return new Uint8Array(await blob.arrayBuffer());
+}
+
+/** Scale for the size setting: 0 = as captured, -1 = screen size, else the longer side at most. */
+function outputScale(maxSize: number): number {
+  if (!canvas) return 1;
+  if (maxSize === -1) return 1 / Math.max(1, canvas.pixelRatio);
+  if (maxSize > 0) {
+    const { width, height } = canvas.outputSize;
+    return Math.min(1, maxSize / Math.max(width, height));
+  }
+  return 1;
 }
 
 function defaultFileName(): string {
@@ -802,7 +885,7 @@ function defaultFileName(): string {
 async function copyToClipboard() {
   finishEditing();
   try {
-    await invoke("copy_png", await renderPng());
+    await invoke("copy_png", await renderPng(true));
     toast("In die Zwischenablage kopiert");
   } catch (e) {
     toast(`Kopieren fehlgeschlagen: ${e}`, true);
@@ -836,7 +919,7 @@ async function shareImage() {
   finishEditing();
   if (!doc) return;
   try {
-    const png = await renderPng();
+    const png = await renderPng(true);
     const r = $<HTMLButtonElement>("#share").getBoundingClientRect();
     await invoke("share_png", png, {
       headers: {
@@ -953,6 +1036,8 @@ function buildPanels() {
   $("#print").addEventListener("click", () => void printImage());
   $("#delete").addEventListener("click", deleteSelected);
   setupHelpMenu();
+  setupOrientMenu("#rotate", "#rotate-menu");
+  setupOrientMenu("#flip", "#flip-menu");
   $("#crop-apply").addEventListener("click", applyCrop);
   $("#crop-cancel").addEventListener("click", cancelCrop);
   $("#crop-reset").addEventListener("click", resetCrop);
@@ -973,6 +1058,32 @@ function buildPanels() {
   document.querySelectorAll("button").forEach((b) => b.addEventListener("mousedown", (e) => e.preventDefault()));
 
   setupTooltips();
+}
+
+/** Small menu under the rotate or the flip button. */
+function setupOrientMenu(buttonId: string, menuId: string) {
+  const button = $<HTMLButtonElement>(buttonId);
+  const menu = $<HTMLDivElement>(menuId);
+  const setOpen = (open: boolean) => {
+    menu.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+  };
+  menu.querySelectorAll<HTMLElement>("[data-keys]").forEach((el) => {
+    el.textContent = IS_MAC ? `⌘${el.dataset.keys}` : `Strg+${el.dataset.keys}`;
+  });
+  button.addEventListener("click", () => setOpen(menu.hasAttribute("hidden")));
+  menu.querySelectorAll<HTMLButtonElement>("[data-orient]").forEach((item) =>
+    item.addEventListener("click", () => {
+      setOpen(false);
+      orient(item.dataset.orient as OrientOp);
+    }),
+  );
+  document.addEventListener("click", (e) => {
+    if (!menu.hidden && !button.contains(e.target as Node) && !menu.contains(e.target as Node)) setOpen(false);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !menu.hidden) setOpen(false);
+  });
 }
 
 function setupHelpMenu() {
@@ -1102,7 +1213,7 @@ function updatePanels() {
   });
 
   const sel = selected();
-  $("#props-title").textContent = sel ? `Ausgewählt: ${TOOL_NAMES[sel.kind]}` : TOOL_NAMES[tool];
+  $("#props-title").textContent = sel ? `Ausgewählt: ${TOOL_NAMES[sel.kind as Tool]}` : TOOL_NAMES[tool];
   $("#props-hint").textContent = sel
     ? "Änderungen gelten für das ausgewählte Element. Pfeiltasten verschieben es (mit ⇧ weiter), Entf löscht es, Esc hebt die Auswahl auf."
     : TOOL_HINTS[tool];
@@ -1111,7 +1222,7 @@ function updatePanels() {
 
   $<HTMLButtonElement>("#undo").disabled = !doc?.history.canUndo;
   $<HTMLButtonElement>("#redo").disabled = !doc?.history.canRedo;
-  for (const id of ["#copy", "#save", "#save-as", "#share", "#print"]) $<HTMLButtonElement>(id).disabled = !doc;
+  for (const id of ["#copy", "#save", "#save-as", "#share", "#print", "#rotate", "#flip"]) $<HTMLButtonElement>(id).disabled = !doc;
 
   const index = doc ? docs.indexOf(doc) : -1;
   $("#zoom").hidden = !canvas;
@@ -1123,7 +1234,7 @@ function updatePanels() {
     $<HTMLButtonElement>("#zoom-in").disabled = !!cropping;
   }
   $("#doc-title").textContent = doc
-    ? `Aufnahme ${index + 1} von ${docs.length} · ${canvas?.outputSize.width ?? doc.image.naturalWidth} × ${canvas?.outputSize.height ?? doc.image.naturalHeight} px${cropOf(annotations()) ? " (zugeschnitten)" : ""}`
+    ? `Aufnahme ${index + 1} von ${docs.length} · ${canvas?.outputSize.width ?? imageArea().width} × ${canvas?.outputSize.height ?? imageArea().height} px${cropOf(annotations()) ? " (zugeschnitten)" : ""}`
     : "";
 }
 
@@ -1193,6 +1304,10 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && key === "p") {
     e.preventDefault();
     void printImage();
+  } else if (mod && !e.shiftKey && (key === "l" || key === "r")) {
+    // As in Preview (Vorschau).
+    e.preventDefault();
+    orient(key === "l" ? "left" : "right");
   } else if (mod && key === ",") {
     e.preventDefault();
     void showSettings();

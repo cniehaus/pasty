@@ -70,6 +70,7 @@ let library: Library = {
     shortcuts: { ...SHORTCUT_DEFAULTS },
     debugMode: false,
     historyExcluded: [],
+    copyMaxSize: 0,
     historyEnabled: true,
     historyDays: 7,
     historyMax: 200,

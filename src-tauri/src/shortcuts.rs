@@ -18,15 +18,17 @@ use crate::{notice, settings};
 pub enum Action {
     Capture,
     FullScreen,
+    LastRegion,
     Picker,
     History,
     Emoji,
 }
 
 impl Action {
-    pub const ALL: [Action; 5] = [
+    pub const ALL: [Action; 6] = [
         Action::Capture,
         Action::FullScreen,
+        Action::LastRegion,
         Action::Picker,
         Action::History,
         Action::Emoji,
@@ -36,6 +38,7 @@ impl Action {
         match self {
             Action::Capture => "Bereich aufnehmen",
             Action::FullScreen => "Ganzen Bildschirm aufnehmen",
+            Action::LastRegion => "Letzten Bereich erneut aufnehmen",
             Action::Picker => "Baustein einfügen",
             Action::History => "Zwischenablage-Verlauf",
             Action::Emoji => "Emoji einfügen",
@@ -46,6 +49,7 @@ impl Action {
         match self {
             Action::Capture => crate::overlay::start(app),
             Action::FullScreen => crate::overlay::capture_full_screen(app),
+            Action::LastRegion => crate::overlay::capture_last_region(app),
             Action::Picker => crate::picker::show(app),
             Action::History => crate::picker::show_history(app),
             Action::Emoji => crate::picker::show_emoji(app),
@@ -59,6 +63,7 @@ impl Action {
 pub struct Shortcuts {
     pub capture: String,
     pub full_screen: String,
+    pub last_region: String,
     pub picker: String,
     pub history: String,
     pub emoji: String,
@@ -70,6 +75,8 @@ impl Default for Shortcuts {
             // Cmd+Shift+3/4/5 are taken by macOS.
             capture: "CmdOrCtrl+Shift+2".into(),
             full_screen: "CmdOrCtrl+Shift+1".into(),
+            // The region shortcut plus Alt.
+            last_region: "CmdOrCtrl+Alt+Shift+2".into(),
             // Ctrl+Shift+Space is Word's non-breaking space on Windows;
             // Ctrl+Alt (= AltGr) + Space types nothing on German layouts.
             picker: if cfg!(target_os = "macos") {
@@ -92,6 +99,7 @@ impl Shortcuts {
         match action {
             Action::Capture => &self.capture,
             Action::FullScreen => &self.full_screen,
+            Action::LastRegion => &self.last_region,
             Action::Picker => &self.picker,
             Action::History => &self.history,
             Action::Emoji => &self.emoji,
@@ -102,6 +110,7 @@ impl Shortcuts {
         match action {
             Action::Capture => self.capture = accelerator,
             Action::FullScreen => self.full_screen = accelerator,
+            Action::LastRegion => self.last_region = accelerator,
             Action::Picker => self.picker = accelerator,
             Action::History => self.history = accelerator,
             Action::Emoji => self.emoji = accelerator,

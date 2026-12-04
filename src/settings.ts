@@ -105,6 +105,7 @@ function addProfileField() {
 const SHORTCUT_TITLES: Record<ShortcutAction, string> = {
   capture: "Bereich aufnehmen",
   fullScreen: "Ganzen Bildschirm aufnehmen",
+  lastRegion: "Letzten Bereich erneut aufnehmen",
   picker: "Baustein einfügen",
   history: "Zwischenablage-Verlauf",
   emoji: "Emoji einfügen",
@@ -358,6 +359,12 @@ async function init() {
   $<HTMLInputElement>("stats-enabled").checked = settings.statsEnabled;
   $<HTMLInputElement>("debug-mode").checked = settings.debugMode;
   setupHistory();
+  const copySize = $<HTMLSelectElement>("copy-max-size");
+  copySize.value = String(settings.copyMaxSize ?? 0);
+  copySize.addEventListener("change", () => {
+    settings.copyMaxSize = Number(copySize.value);
+    void save();
+  });
 
   $("pick-folder").addEventListener("click", () => void pickSharedFolder());
   $("reload-shared").addEventListener("click", () => void reloadShared());

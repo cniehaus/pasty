@@ -180,6 +180,12 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "Ganzen Bildschirm aufnehmen",
         Action::FullScreen,
     )?)?;
+    menu.append(&shortcut_item(
+        app,
+        "last-region",
+        "Letzten Bereich erneut",
+        Action::LastRegion,
+    )?)?;
     let delayed = Submenu::with_items(
         app,
         "Mit Verzögerung",
@@ -239,6 +245,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "capture" => start_capture(app),
             "full-screen" => overlay::capture_full_screen(app),
+            "last-region" => overlay::capture_last_region(app),
             "capture-3s" => overlay::start_after(app, 3),
             "capture-10s" => overlay::start_after(app, 10),
             "editor" => editor::show(app),
