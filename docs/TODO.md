@@ -1,12 +1,31 @@
 # Pasta – TODO
 
-Offene Punkte, grob nach Bereich sortiert. Erledigtes wird abgehakt und
-wandert bei Gelegenheit in die Roadmap der [SPEC](SPEC.md).
+Offene Punkte und erledigte Meilensteine, nach Bereich sortiert. Die
+[SPEC](SPEC.md) beschreibt den Funktionsumfang und die Roadmap.
 
-Stand: 29.11.2026 (Version 0.1.14)
+Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
+
+## Stabilität
+
+- [ ] **Schwärzung:** Überlappende Pixel- und Unschärfemasken dürfen keine
+      deckend geschwärzten Bereiche übermalen. Ausgabe mit und ohne Lupe prüfen.
+- [ ] **Bausteindateien:** Beim Speichern übersprungene oder fehlerhafte YAML-Dateien
+      erhalten. Dateien nur bei einer ausdrücklich gewählten Löschung oder
+      Umbenennung entfernen.
+- [ ] **Zwischenablage beim Einfügen:** Neuere Kopien erhalten und unter Windows
+      das Zielfenster und die simulierten Tastendrücke prüfen.
+- [ ] **Überlappende Kürzel:** Prüfen, ob ein Trennzeichen ein längeres gültiges
+      Kürzel fortsetzt, bevor Pasta das kürzere ersetzt.
+- [ ] **PNG-Export:** Die sichtbare Zeichenfläche vor der asynchronen PNG-Kodierung
+      auf Ansichtsgröße zurücksetzen ([#17](https://github.com/cniehaus/pasty/issues/17)).
+- [ ] **Lupe am Bildrand:** Ring und Schatten dürfen die Bildfläche nicht vergrößern
+      ([#15](https://github.com/cniehaus/pasty/issues/15)).
+- [ ] **Windows-Fensteraufnahme:** Schwarzes Editorbild mit und ohne laufende
+      NVIDIA-Aufnahme prüfen ([#5](https://github.com/cniehaus/pasty/issues/5)).
 
 ## Editor und Aufnahme
 
+- [ ] **Mehrfachauswahl** in der Miniaturleiste ([#7](https://github.com/cniehaus/pasty/issues/7))
 - [ ] **Collage** aus mehreren Bildern der Miniaturleiste
 - [ ] **Hilfslinien bei der Auswahl** – Variante klären:
   - Lupe mit Pixelraster neben dem Mauszeiger
@@ -16,7 +35,14 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [x] **Timer-Aufnahme** 3 s / 10 s (Countdown in der Menüleiste)
 - [x] **Zuschneiden** im Editor (Seitenverhältnisse, Drittel-Raster, zerstörungsfrei)
 - [ ] **Sprechblasen**
-- [x] **Fensteraufnahme** (Fenster im Auswahlmodus anklicken; ohne verdeckende Fenster)
+- [x] **Fensteraufnahme** per Klick im Auswahlmodus (Ausschnitt aus dem
+      eingefrorenen Monitorbild für Pasta-Fenster und als Rückfall)
+- [x] **Miniaturleiste** auf die letzten 20 Aufnahmen der laufenden Sitzung begrenzen,
+      auch bei geöffnetem Editor
+- [ ] **Vorschaurahmen beim Ziehen** für Betonen, Unkenntlich und Lupe
+      ([#8](https://github.com/cniehaus/pasty/issues/8))
+- [ ] **Einstellungen** im Windows-Editor leichter auffindbar machen
+      ([#16](https://github.com/cniehaus/pasty/issues/16))
 - [x] Strichbreite als **Zahl** statt nur S/M/L (Pfeile und Rahmen, 1–40 pt)
 - [x] **Textmarker** (multiplizierend, eigene Markerfarben)
 - [x] Größe **XL** für alle Werkzeuge
@@ -43,7 +69,8 @@ Stand: 29.11.2026 (Version 0.1.14)
 ## Textbausteine und Einfügen
 
 - [x] **Textbausteine-Fenster** mit Ordnern, Kürzeln, Variablen, Eingabefeldern
-- [x] **espanso-Dateiformat** (austauschbar; Hub- und Mega-Pack-Pakete laufen)
+- [x] **espanso-Dateiformat** für die in der [SPEC](SPEC.md#textbausteine)
+      beschriebenen Funktionen
 - [x] **Textexpansion** beim Tippen (sofort; mehrdeutige Kürzel und `word: true` nach Leer-/Satzzeichen)
 - [x] **Auswahlfenster** per Tastenkürzel (meistgenutzte zuerst)
 - [x] **Gemeinsame Bausteine** aus einem Ordner auf dem Netzlaufwerk
@@ -61,12 +88,15 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [ ] Felder wie bei Lazyboard, die espanso nicht kennt (als gekennzeichnete Pasta-Erweiterung):
       Häkchen-Textstück, Datumsauswahl, Hinweis im Dialog, Formeln/Bedingungen
 - [ ] Baustein mit **Bildschirmfoto** (Text und beschriftetes Bild in einem Schritt)
-- [ ] **Clipboard-Verlauf** (Texte und Bilder, auch Screenshots aus Pasta) – Speicherung auf der Platte mit Ablaufdatum (Entscheidung 29.11.2026)
-  - [x] Schritt 2: Verlauf im Hintergrund (Passwort-Manager überspringen, abschaltbar, Dauer/Anzahl einstellbar)
-  - [x] Einzelne Programme vom Verlauf ausschließen (Einstellungen; Programm, das beim Kopieren vorne ist)
-  - [x] Schritt 3: Reiter „Verlauf“ im Suchfenster, Suchfenster-Kürzel + V, Anheften, Löschen
-  - [x] Schritt 4: Eintrag als Baustein speichern (⌘S), Bilder im Editor öffnen (⌘O)
-- [ ] Einfüge-Palette um gespeicherte Bilder und Verlauf erweitern
+- [x] **Zwischenablage-Verlauf** für Texte, Bilder und unbearbeitete Pasta-Aufnahmen
+  - [x] Abschaltbare Aufzeichnung mit einstellbarer Frist und Anzahl, Ausschluss
+        gewählter Vordergrundprogramme und vertraulich markierter Kopien
+  - [x] Beim Start, regelmäßig im Hintergrund und nach Änderungen der Limits
+        bereinigen. Angeheftete Einträge behalten.
+  - [x] Reiter „Verlauf“ im Suchfenster (Suchfenster-Kürzel + V) mit Einfügen,
+        Anheften, Löschen, „Als Baustein speichern“ und „Im Editor öffnen“
+- [ ] Lesbarkeit der gespeicherten Verlaufsdaten prüfen
+      ([#12](https://github.com/cniehaus/pasty/issues/12))
 - [x] **Emoji** im Suchfenster (eigener Reiter, Suchfenster-Kürzel + E, deutsche Suche, meistgenutzte zuerst, mehrere sammeln mit ⇧↩)
   - [ ] Hautfarben (bisher immer die Standardform)
 
@@ -75,9 +105,12 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [ ] Rückmeldung vom Mac-Tester (Aufnahme ab 0.1.3)
 - [ ] Windows-Tester: Kürzel beim Tippen (AltGr-@, `;e^`), Suchfenster, Einfügen, freie Tastenkürzel
 - [ ] Windows: tritt „länger gedrückt halten zum Verschieben“ noch auf?
-- [ ] **Code-Signing** entscheiden – wird dringender: Ohne Signatur verwirft
-      macOS nach jedem Update die Freigaben *Bildschirmaufnahme*,
-      *Bedienungshilfen* und *Eingabeüberwachung* (Apple-Developer-Account,
-      99 $/Jahr). Windows-Zertifikat gegen die SmartScreen-Warnung
+- [ ] Native Abnahme für gemischte Monitorskalierung und Bild-Einfügen in
+      Outlook, Thunderbird und Apple Mail
+- [x] Installer in GitHub Actions bauen (Windows MSI und NSIS, macOS DMG)
+- [ ] Zentrale Windows-Verteilung mit dem vorhandenen MSI erproben
+- [ ] **Code-Signing und Notarisierung** entscheiden. Auf macOS nach einem Update
+      die Freigaben für Bildschirmaufnahme, Bedienungshilfen und
+      Eingabeüberwachung prüfen. Unter Windows die SmartScreen-Warnung prüfen.
 - [ ] Anleitung (Webseite) um Textbausteine, Kürzel und Freigaben ergänzen
 - [ ] Optional: alte Git-Tags `v0.1.0`–`v0.1.12` löschen (Releases sind schon weg)
