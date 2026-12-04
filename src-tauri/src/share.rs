@@ -59,13 +59,20 @@ fn parse_anchor(value: &str) -> Option<Anchor> {
         .map(|p| p.trim().parse().ok())
         .collect::<Option<_>>()?;
     match parts[..] {
-        [x, y, width, height] if parts.iter().all(|v| v.is_finite()) => Some(Anchor { x, y, width, height }),
+        [x, y, width, height] if parts.iter().all(|v| v.is_finite()) => Some(Anchor {
+            x,
+            y,
+            width,
+            height,
+        }),
         _ => None,
     }
 }
 
 fn remove_old_files(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let now = SystemTime::now();
     for entry in entries.flatten() {
         let old = entry
@@ -136,7 +143,9 @@ mod mac {
     }
 
     pub fn show_picker(view: &NSView, path: &Path, anchor: Anchor) {
-        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
         let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
         let item: Retained<AnyObject> = url.into();
         let items = NSArray::from_retained_slice(&[item]);
@@ -144,7 +153,10 @@ mod mac {
         let picker = unsafe { NSSharingServicePicker::initWithItems(mtm.alloc(), &items) };
         // WKWebView is flipped, so the CSS rectangle can be used as is and
         // MaxY is the button's lower edge.
-        let rect = NSRect::new(NSPoint::new(anchor.x, anchor.y), NSSize::new(anchor.width, anchor.height));
+        let rect = NSRect::new(
+            NSPoint::new(anchor.x, anchor.y),
+            NSSize::new(anchor.width, anchor.height),
+        );
         picker.showRelativeToRect_ofView_preferredEdge(rect, view, NSRectEdge::MaxY);
         PICKER.with(|p| *p.borrow_mut() = Some(picker));
     }
@@ -182,7 +194,11 @@ mod win {
         AgileReference::new(&file)
     }
 
-    pub fn show_share_ui(hwnd: *mut c_void, file: AgileReference<StorageFile>, title: &str) -> Result<()> {
+    pub fn show_share_ui(
+        hwnd: *mut c_void,
+        file: AgileReference<StorageFile>,
+        title: &str,
+    ) -> Result<()> {
         let hwnd = HWND(hwnd);
         let interop = factory::<DataTransferManager, IDataTransferManagerInterop>()?;
         let manager: DataTransferManager = unsafe { interop.GetForWindow(hwnd)? };
@@ -195,7 +211,9 @@ mod win {
         let title = HSTRING::from(title);
         let token = manager.DataRequested(&TypedEventHandler::new(
             move |_: Ref<DataTransferManager>, args: Ref<DataRequestedEventArgs>| {
-                let Some(args) = args.as_ref() else { return Ok(()) };
+                let Some(args) = args.as_ref() else {
+                    return Ok(());
+                };
                 let data = args.Request()?.Data()?;
                 data.Properties()?.SetTitle(&title)?;
                 let items: IIterable<IStorageItem> = vec![Some(file.resolve()?.cast()?)].into();
@@ -216,7 +234,12 @@ mod tests {
     fn anchor_parsing() {
         assert_eq!(
             parse_anchor("10, 20.5,30,40"),
-            Some(Anchor { x: 10.0, y: 20.5, width: 30.0, height: 40.0 })
+            Some(Anchor {
+                x: 10.0,
+                y: 20.5,
+                width: 30.0,
+                height: 40.0
+            })
         );
         assert_eq!(parse_anchor("1,2,3"), None);
         assert_eq!(parse_anchor("a,2,3,4"), None);
