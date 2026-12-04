@@ -86,3 +86,57 @@ test("rapid captures keep the newest 20 thumbnails and preserve undo on retained
   await expect(page.locator('#thumbs [data-id="4"]')).toHaveAttribute("aria-selected", "true");
   expect(errors).toEqual([]);
 });
+
+test("the gear in the top bar opens the settings by click and keyboard, even in a narrow window", async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    Object.assign(window, {
+      __settingsCalls: calls,
+      __TAURI_INTERNALS__: {
+        convertFileSrc: (path: string) => path,
+        transformCallback: () => 1,
+        async invoke(command: string) {
+          calls.push(command);
+          switch (command) {
+            case "plugin:event|listen":
+              return 1;
+            case "list_captures":
+            case "get_profile":
+              return [];
+            case "get_library":
+              return { folders: [], snippets: [], settings: {} };
+            case "shared_snippets":
+              return { snippets: [], status: "", ok: true };
+            default:
+              return null;
+          }
+        },
+      },
+    });
+  });
+  // The editor window's minimum width (MIN_SIZE in editor.rs).
+  await page.setViewportSize({ width: 960, height: 600 });
+  const errors: Error[] = [];
+  page.on("pageerror", (e) => errors.push(e));
+  await page.goto("/editor.html");
+
+  const gear = page.getByRole("button", { name: "Einstellungen", exact: true });
+  await expect(gear).toBeVisible();
+  const box = (await gear.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(960);
+
+  const settingsCalls = () =>
+    page.evaluate(() => (window as Window & { __settingsCalls: string[] }).__settingsCalls.filter((c) => c === "show_settings").length);
+
+  await gear.click();
+  await expect.poll(settingsCalls).toBe(1);
+
+  await gear.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(settingsCalls).toBe(2);
+  await page.keyboard.press(" ");
+  await expect.poll(settingsCalls).toBe(3);
+
+  expect(errors).toEqual([]);
+});

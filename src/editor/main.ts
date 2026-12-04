@@ -1054,6 +1054,7 @@ function buildPanels() {
   $("#save").addEventListener("click", () => void saveTo(defaultFileName()));
   $("#save-as").addEventListener("click", () => void saveAs());
   $("#share").addEventListener("click", () => void shareImage());
+  $("#settings").addEventListener("click", () => void showSettings());
   $("#print").addEventListener("click", () => void printImage());
   $("#delete").addEventListener("click", deleteSelected);
   setupHelpMenu();
