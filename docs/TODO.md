@@ -12,8 +12,9 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 - [ ] **Bausteindateien:** Beim Speichern übersprungene oder fehlerhafte YAML-Dateien
       erhalten. Dateien nur bei einer ausdrücklich gewählten Löschung oder
       Umbenennung entfernen.
-- [ ] **Zwischenablage beim Einfügen:** Neuere Kopien erhalten und unter Windows
-      das Zielfenster und die simulierten Tastendrücke prüfen.
+- [x] **Zwischenablage beim Einfügen:** Die frühere Zwischenablage nur bei
+      unverändertem Stand wiederherstellen. Unter Windows Zielfenster und
+      simulierte Tastendrücke prüfen.
 - [ ] **Überlappende Kürzel:** Prüfen, ob ein Trennzeichen ein längeres gültiges
       Kürzel fortsetzt, bevor Pasta das kürzere ersetzt.
 - [ ] **PNG-Export:** Die sichtbare Zeichenfläche vor der asynchronen PNG-Kodierung
@@ -104,6 +105,8 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 
 - [ ] Rückmeldung vom Mac-Tester (Aufnahme ab 0.1.3)
 - [ ] Windows-Tester: Kürzel beim Tippen (AltGr-@, `;e^`), Suchfenster, Einfügen, freie Tastenkürzel
+- [ ] Windows-Praxistest für Einfügen bei Fokuswechsel, abgelehnte Tastendrücke
+      und eine neue Kopie während der Wiederherstellungsverzögerung
 - [ ] Windows: tritt „länger gedrückt halten zum Verschieben“ noch auf?
 - [ ] Native Abnahme für gemischte Monitorskalierung und Bild-Einfügen in
       Outlook, Thunderbird und Apple Mail

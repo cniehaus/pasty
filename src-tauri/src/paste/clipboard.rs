@@ -17,7 +17,14 @@ mod native {
 
     impl Temporary {
         pub fn put(text: &str, expected: isize) -> Result<Option<Self>, String> {
-            let board = NSPasteboard::generalPasteboard();
+            Self::put_on(&NSPasteboard::generalPasteboard(), text, expected)
+        }
+
+        fn put_on(
+            board: &NSPasteboard,
+            text: &str,
+            expected: isize,
+        ) -> Result<Option<Self>, String> {
             if board.changeCount() != expected {
                 return Ok(None);
             }
@@ -28,10 +35,14 @@ mod native {
                 for original in items.iter() {
                     let item = NSPasteboardItem::new();
                     for kind in original.types().iter() {
-                        let data = original.dataForType(&kind)
-                            .ok_or("Das bisherige Zwischenablageformat konnte nicht gelesen werden.")?;
+                        let data = original.dataForType(&kind).ok_or(
+                            "Das bisherige Zwischenablageformat konnte nicht gelesen werden.",
+                        )?;
                         if !item.setData_forType(&data, &kind) {
-                            return Err("Die bisherige Zwischenablage konnte nicht gesichert werden.".into());
+                            return Err(
+                                "Die bisherige Zwischenablage konnte nicht gesichert werden."
+                                    .into(),
+                            );
                         }
                     }
                     previous.push(ProtocolObject::from_retained(item));
@@ -46,22 +57,25 @@ mod native {
                 return Err("Der Baustein konnte nicht vorbereitet werden.".into());
             }
             let items = NSArray::from_retained_slice(&[ProtocolObject::from_retained(item)]);
-            let Some(revision) = replace(&board, expected, &items)? else {
+            let Some(revision) = replace(board, expected, &items)? else {
                 return Ok(None);
             };
             Ok(Some(Self { revision, previous }))
         }
 
         pub fn restore(self) -> Result<(), String> {
-            let board = NSPasteboard::generalPasteboard();
-            if let Some(revision) = replace(
-                &board,
-                self.revision,
-                &NSArray::from_retained_slice(&self.previous),
-            )? {
+            if let Some(revision) = self.restore_on(&NSPasteboard::generalPasteboard())? {
                 crate::history::ignore_revision(revision);
             }
             Ok(())
+        }
+
+        fn restore_on(self, board: &NSPasteboard) -> Result<Option<isize>, String> {
+            replace(
+                board,
+                self.revision,
+                &NSArray::from_retained_slice(&self.previous),
+            )
         }
     }
 
@@ -76,10 +90,70 @@ mod native {
             return Ok(None);
         }
         let revision = board.clearContents();
+        if board.changeCount() != revision {
+            return Ok(None);
+        }
         if !items.is_empty() && !board.writeObjects(items) {
             return Err("Die Zwischenablage konnte nicht geschrieben werden.".into());
         }
         Ok(Some(revision))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn write_text(board: &NSPasteboard, text: &str) {
+            board.clearContents();
+            assert!(
+                board.setString_forType(&NSString::from_str(text), unsafe {
+                    NSPasteboardTypeString
+                })
+            );
+        }
+
+        #[test]
+        #[ignore = "requires an accessible macOS pasteboard server"]
+        fn restores_only_if_the_temporary_write_still_owns_the_pasteboard() {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let kind = unsafe { NSPasteboardTypeString };
+            write_text(&board, "original");
+            let temporary = Temporary::put_on(&board, "snippet", board.changeCount())
+                .unwrap()
+                .unwrap();
+            assert_eq!(board.changeCount(), temporary.revision);
+            assert_eq!(board.stringForType(kind).unwrap().to_string(), "snippet");
+            assert!(temporary.restore_on(&board).unwrap().is_some());
+            assert_eq!(board.stringForType(kind).unwrap().to_string(), "original");
+
+            let temporary = Temporary::put_on(&board, "snippet", board.changeCount())
+                .unwrap()
+                .unwrap();
+            write_text(&board, "snippet"); // Same text, but a new copy.
+            assert!(temporary.restore_on(&board).unwrap().is_none());
+            assert_eq!(board.stringForType(kind).unwrap().to_string(), "snippet");
+        }
+
+        #[test]
+        #[ignore = "requires an accessible macOS pasteboard server"]
+        fn leaves_a_copy_made_while_preparing_to_paste_in_place() {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            write_text(&board, "original");
+            let stale = board.changeCount();
+            write_text(&board, "new copy");
+            assert!(
+                Temporary::put_on(&board, "snippet", stale)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(
+                board
+                    .stringForType(unsafe { NSPasteboardTypeString })
+                    .unwrap()
+                    .to_string(),
+                "new copy"
+            );
+        }
     }
 }
 
@@ -105,7 +179,10 @@ mod native {
                 .ok_or("Das Zwischenablageformat konnte nicht registriert werden.")?;
             raw::set_string(text).map_err(err)?;
             raw::set_without_clear(transient.get(), &[0; 4]).map_err(err)?;
-            Ok(Some(Self { revision: super::revision(), previous }))
+            Ok(Some(Self {
+                revision: super::revision(),
+                previous,
+            }))
         }
 
         pub fn restore(self) -> Result<(), String> {

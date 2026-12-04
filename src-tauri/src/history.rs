@@ -18,10 +18,7 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Mutex,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -75,12 +72,14 @@ pub struct HistoryState {
     entries: Mutex<Vec<Entry>>,
 }
 
-/// Set while Pasta puts something on the clipboard to insert it.
-static SUPPRESS: AtomicBool = AtomicBool::new(false);
+pub use platform::change_count as clipboard_revision;
 
-/// Pasta's own clipboard changes (inserting a snippet) aren't recorded.
-pub fn suppress(on: bool) {
-    SUPPRESS.store(on, Ordering::SeqCst);
+/// Ignore only Pasta's restore, so a newer user copy still gets recorded.
+static IGNORED_REVISION: Mutex<Option<isize>> = Mutex::new(None);
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn ignore_revision(revision: isize) {
+    *IGNORED_REVISION.lock().unwrap() = Some(revision);
 }
 
 fn now() -> i64 {
@@ -217,7 +216,7 @@ fn watch(app: AppHandle) {
             continue;
         }
         last = count;
-        if SUPPRESS.load(Ordering::SeqCst) || platform::is_concealed() {
+        if *IGNORED_REVISION.lock().unwrap() == Some(count) || platform::is_concealed() {
             continue;
         }
         let settings = crate::settings::load(&app);
@@ -232,23 +231,26 @@ fn watch(app: AppHandle) {
             log::debug!("history: copy in excluded app {}", source.name);
             continue;
         }
-        record(&app);
+        record(&app, count);
     }
 }
 
 /// Reads the clipboard and adds it to the history.
-fn record(app: &AppHandle) {
+fn record(app: &AppHandle, revision: isize) {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
         return;
     };
     if let Ok(text) = clipboard.get_text()
         && !text.trim().is_empty()
     {
-        add(app, new_entry(Kind::Text, text), None);
+        if clipboard_revision() == revision {
+            add(app, new_entry(Kind::Text, text), None);
+        }
     } else if let Ok(image) = clipboard.get_image()
         && image.width * image.height <= MAX_IMAGE_PIXELS
         && let Some(rgba) =
             image::RgbaImage::from_raw(image.width as u32, image.height as u32, image.bytes.into())
+        && clipboard_revision() == revision
     {
         add_image(app, rgba);
     }

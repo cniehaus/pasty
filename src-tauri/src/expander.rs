@@ -198,16 +198,30 @@ fn on_key(app: &AppHandle, key: Key) {
     let Some(hit) = state.matcher.lock().unwrap().feed(key) else {
         return;
     };
+    let Some(target) = crate::paste::frontmost() else {
+        return;
+    };
     state.busy.store(true, Ordering::Relaxed);
     let app = app.clone();
     // Never block the listener: macOS disables slow event taps.
     thread::spawn(move || {
-        crate::picker::remember_target(&app);
         let count = hit.trigger.chars().count() + usize::from(hit.separator.is_some());
-        log::debug!("trigger typed ({} chars)", hit.trigger.chars().count());
-        crate::paste::send_backspaces(count);
-        thread::sleep(Duration::from_millis(40));
-        let _ = app.emit_to("picker", EXPAND_EVENT, &hit);
+        if let Some(id) = crate::picker::begin_expansion(&app, target, count) {
+            log::debug!("trigger typed ({} chars)", hit.trigger.chars().count());
+            thread::sleep(Duration::from_millis(40));
+            #[derive(Serialize)]
+            struct ExpansionEvent {
+                id: u64,
+                #[serde(flatten)]
+                hit: Hit,
+            }
+            if app
+                .emit_to("picker", EXPAND_EVENT, &ExpansionEvent { id, hit })
+                .is_err()
+            {
+                crate::picker::discard_expansion(&app, id);
+            }
+        }
         app.state::<ExpanderState>()
             .busy
             .store(false, Ordering::Relaxed);

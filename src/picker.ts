@@ -107,22 +107,28 @@ async function load() {
  * A trigger was typed somewhere; Rust has already deleted it. Asks for input
  * fields if needed (showing this window), then pastes the snippet.
  */
-async function expand(trigger: string, separator: string | null) {
+async function expand(id: number, trigger: string, separator: string | null) {
   const c = choices.find((x) => allTriggers(x.snippet).includes(trigger));
-  if (!c) return;
+  const original = trigger + (separator ?? "");
+  if (!c || busy) {
+    await invoke("insert_expansion", { id, text: original }).catch(console.error);
+    return;
+  }
   const { text: template, vars } = c.snippet;
   busy = true;
+  let submitted = false;
   try {
     let values: Record<string, string> = {};
     if (inputFields(template).length > 0 || choiceVars(template, vars).length > 0) {
       setTab("snippets");
       search.value = trigger;
       filter();
-      await invoke("present_picker");
+      await invoke("present_expansion", { id });
       const asked = await askFields({ ...c.snippet, memory: c.key }, "Einfügen");
       if (asked === null) {
         // Cancelled: put the trigger back where it was.
-        await invoke("insert_text", { text: trigger + (separator ?? "") });
+        submitted = true;
+        await invoke("insert_expansion", { id, text: original });
         return;
       }
       values = asked;
@@ -130,10 +136,12 @@ async function expand(trigger: string, separator: string | null) {
     // Before inserting: insert_text replaces the clipboard.
     await refreshClipboard();
     const { text, back } = placeCursor(render(template, vars, Date.now(), values) + (separator ?? ""));
-    await invoke("insert_text", { text, back });
-    recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length - trigger.length);
+    submitted = true;
+    const outcome = await invoke<string>("insert_expansion", { id, text, back });
+    if (outcome === "pasted") recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length - trigger.length);
   } catch (e) {
     console.error(e);
+    if (!submitted) await invoke("insert_expansion", { id, text: original }).catch(console.error);
   } finally {
     busy = false;
   }
@@ -147,9 +155,9 @@ async function insertSnippet(c: Choice) {
   }
   await refreshClipboard();
   const { text, back } = placeCursor(render(c.snippet.text, c.snippet.vars, Date.now(), values));
-  await invoke("insert_text", { text, back });
+  const outcome = await invoke<string>("insert_text", { text, back });
   // Typed: nothing (picked from a list); saved: the whole text.
-  recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length);
+  if (outcome === "pasted") recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length);
 }
 
 // ------------------------------------------------------------- history ---
@@ -482,8 +490,8 @@ void getCurrentWindow().onFocusChanged(({ payload: focused }) => {
   if (!busy) close(false);
 });
 
-void listen<{ trigger: string; separator: string | null }>("expand", (e) =>
-  void expand(e.payload.trigger, e.payload.separator),
+void listen<{ id: number; trigger: string; separator: string | null }>("expand", (e) =>
+  void expand(e.payload.id, e.payload.trigger, e.payload.separator),
 );
 // Snippets or settings changed (e.g. in the snippets window).
 void listen("settings-changed", () => void load());

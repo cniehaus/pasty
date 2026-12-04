@@ -78,7 +78,9 @@ fn paste(
             None
         }
     };
-    let revision = temporary.as_ref().map_or_else(clipboard::revision, |t| t.revision);
+    let revision = temporary
+        .as_ref()
+        .map_or_else(clipboard::revision, |t| t.revision);
     let target = match target {
         Ok(target) => target,
         Err(reason) => return Ok(Outcome::OnClipboard(reason)),
@@ -114,33 +116,79 @@ fn ready_target(target: Option<Target>) -> Result<Target, Fallback> {
         return Err(Fallback::Permission);
     }
     let target = target.ok_or(Fallback::Focus)?;
-    if platform::is_frontmost(target) {
-        return Ok(target);
-    }
-    // A user who switched to a third app has taken over the focus. Only
-    // reactivate the target while Pasta itself still owns the foreground.
-    if !platform::pasta_is_frontmost() || !activate(target) {
-        return Err(Fallback::Focus);
-    }
-    thread::sleep(ACTIVATE_DELAY);
-    platform::is_frontmost(target).then_some(target).ok_or(Fallback::Focus)
+    confirm_focus(
+        || platform::is_frontmost(target),
+        platform::pasta_is_frontmost,
+        || {
+            if !activate(target) {
+                return false;
+            }
+            thread::sleep(ACTIVATE_DELAY);
+            true
+        },
+    )
+    .then_some(target)
+    .ok_or(Fallback::Focus)
+}
+
+/// Only reactivate while Pasta owns the foreground, then verify the result.
+fn confirm_focus(
+    target_is_frontmost: impl Fn() -> bool,
+    pasta_is_frontmost: impl FnOnce() -> bool,
+    activate_target: impl FnOnce() -> bool,
+) -> bool {
+    target_is_frontmost() || (pasta_is_frontmost() && activate_target() && target_is_frontmost())
 }
 
 fn put_on_clipboard(content: Content) -> Result<(), String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     match content {
         Content::Text(text) => clipboard.set_text(text),
-        Content::Image { width, height, bytes } => clipboard.set_image(arboard::ImageData {
+        Content::Image {
+            width,
+            height,
+            bytes,
+        } => clipboard.set_image(arboard::ImageData {
             width,
             height,
             bytes: bytes.into(),
         }),
-    }.map_err(|e| e.to_string())
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// Delete the trigger only in the target captured when it was recognized.
 pub fn delete_trigger(target: Target, count: usize) -> bool {
-    can_send_keys(false) && platform::is_frontmost(target) && platform::send_backspaces(target, count)
+    let Ok(_operation) = PASTE_LOCK.try_lock() else {
+        return false;
+    };
+    can_send_keys(false)
+        && platform::is_frontmost(target)
+        && platform::send_backspaces(target, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn focus_transferred_only_from_pasta_to_the_confirmed_target() {
+        assert!(confirm_focus(|| true, || unreachable!(), || unreachable!()));
+        assert!(!confirm_focus(|| false, || false, || unreachable!()));
+        assert!(!confirm_focus(|| false, || true, || false));
+        assert!(!confirm_focus(|| false, || true, || true));
+
+        let target = Cell::new(false);
+        assert!(confirm_focus(
+            || target.get(),
+            || true,
+            || {
+                target.set(true);
+                true
+            }
+        ));
+    }
 }
 
 // ---------------------------------------------------------------- macOS ---
@@ -151,10 +199,12 @@ mod platform {
 
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
     use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, kCFBooleanTrue};
-    use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventTapLocation};
+    use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags};
 
-    use super::Target;
     use crate::expander::OWN_EVENT_MARK;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Target(i32);
 
     /// Virtual key codes (kVK_…); the same on all keyboard layouts.
     const KEY_V: u16 = 9;
@@ -167,19 +217,30 @@ mod platform {
         fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
     }
 
-    pub fn frontmost() -> Option<Target> {
-        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
-        let pid = app.processIdentifier();
-        // Pasta itself (e.g. the editor) is not a target.
-        (pid > 0 && pid as u32 != std::process::id()).then_some(Target(pid as isize))
+    fn foreground_pid() -> Option<i32> {
+        Some(
+            NSWorkspace::sharedWorkspace()
+                .frontmostApplication()?
+                .processIdentifier(),
+        )
     }
 
-    pub fn activate(target: Target) {
-        if let Some(app) =
-            NSRunningApplication::runningApplicationWithProcessIdentifier(target.0 as i32)
-        {
-            app.activateWithOptions(NSApplicationActivationOptions::empty());
-        }
+    pub fn frontmost() -> Option<Target> {
+        let pid = foreground_pid()?;
+        (pid > 0 && pid as u32 != std::process::id()).then_some(Target(pid))
+    }
+
+    pub fn is_frontmost(target: Target) -> bool {
+        frontmost() == Some(target)
+    }
+
+    pub fn pasta_is_frontmost() -> bool {
+        foreground_pid().is_some_and(|pid| pid as u32 == std::process::id())
+    }
+
+    pub fn activate(target: Target) -> bool {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(target.0)
+            .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
     }
 
     /// With `prompt`, macOS shows its dialog leading to the settings (and
@@ -200,34 +261,36 @@ mod platform {
     }
 
     /// Presses and releases a key; marked so the expander ignores it.
-    fn tap_key(code: u16, flags: CGEventFlags) {
-        for down in [true, false] {
-            if let Some(event) = CGEvent::new_keyboard_event(None, code, down) {
-                CGEvent::set_flags(Some(&event), flags);
-                CGEvent::set_integer_value_field(
-                    Some(&event),
-                    CGEventField::EventSourceUserData,
-                    OWN_EVENT_MARK,
-                );
-                CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
-            }
+    fn tap_key(target: Target, code: u16, flags: CGEventFlags) -> bool {
+        let (Some(down), Some(up)) = (
+            CGEvent::new_keyboard_event(None, code, true),
+            CGEvent::new_keyboard_event(None, code, false),
+        ) else {
+            return false;
+        };
+        for event in [&down, &up] {
+            CGEvent::set_flags(Some(event), flags);
+            CGEvent::set_integer_value_field(
+                Some(event),
+                CGEventField::EventSourceUserData,
+                OWN_EVENT_MARK,
+            );
+            CGEvent::post_to_pid(target.0, Some(event));
         }
+        true
     }
 
-    pub fn send_paste() {
-        tap_key(KEY_V, CGEventFlags::MaskCommand);
+    pub fn send_paste(target: Target) -> bool {
+        is_frontmost(target) && tap_key(target, KEY_V, CGEventFlags::MaskCommand)
     }
 
-    pub fn send_backspaces(count: usize) {
-        for _ in 0..count {
-            tap_key(KEY_DELETE, CGEventFlags::empty());
-        }
+    pub fn send_backspaces(target: Target, count: usize) -> bool {
+        (0..count)
+            .all(|_| is_frontmost(target) && tap_key(target, KEY_DELETE, CGEventFlags::empty()))
     }
 
-    pub fn send_left(count: usize) {
-        for _ in 0..count {
-            tap_key(KEY_LEFT, CGEventFlags::empty());
-        }
+    pub fn send_left(target: Target, count: usize) -> bool {
+        (0..count).all(|_| is_frontmost(target) && tap_key(target, KEY_LEFT, CGEventFlags::empty()))
     }
 }
 
@@ -242,18 +305,48 @@ mod platform {
             INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
             SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LEFT, VK_V,
         },
-        WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow},
+        WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow},
     };
 
-    use super::Target;
-
-    pub fn frontmost() -> Option<Target> {
-        let hwnd = unsafe { GetForegroundWindow() };
-        (!hwnd.is_null()).then_some(Target(hwnd as isize))
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Target {
+        hwnd: isize,
+        pid: u32,
     }
 
-    pub fn activate(target: Target) {
-        unsafe { SetForegroundWindow(target.0 as _) };
+    fn foreground() -> Option<Target> {
+        let hwnd = unsafe { GetForegroundWindow() };
+        let mut pid = 0;
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        (thread != 0 && pid != 0).then_some(Target {
+            hwnd: hwnd as isize,
+            pid,
+        })
+    }
+
+    pub fn frontmost() -> Option<Target> {
+        foreground().filter(|target| target.pid != std::process::id())
+    }
+
+    pub fn is_frontmost(target: Target) -> bool {
+        frontmost() == Some(target)
+    }
+
+    pub fn pasta_is_frontmost() -> bool {
+        foreground().is_some_and(|target| target.pid == std::process::id())
+    }
+
+    pub fn activate(target: Target) -> bool {
+        if is_frontmost(target) {
+            return true;
+        }
+        let mut pid = 0;
+        let hwnd = target.hwnd as _;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid) != 0
+                && pid == target.pid
+                && SetForegroundWindow(hwnd) != 0
+        }
     }
 
     /// Windows needs no permission for simulated keys.
@@ -276,23 +369,22 @@ mod platform {
         }
     }
 
-    fn send(inputs: &[INPUT]) {
+    fn send(inputs: &[INPUT]) -> u32 {
         unsafe {
             SendInput(
                 inputs.len() as u32,
                 inputs.as_ptr(),
                 size_of::<INPUT>() as i32,
             )
-        };
-    }
-
-    pub fn send_backspaces(count: usize) {
-        for _ in 0..count {
-            send(&[key(VK_BACK, false), key(VK_BACK, true)]);
         }
     }
 
-    pub fn send_left(count: usize) {
+    pub fn send_backspaces(target: Target, count: usize) -> bool {
+        let inputs = [key(VK_BACK, false), key(VK_BACK, true)].repeat(count);
+        is_frontmost(target) && send(&inputs) as usize == inputs.len()
+    }
+
+    pub fn send_left(target: Target, count: usize) -> bool {
         // Arrow keys are extended keys; without the flag some apps see the
         // numpad's 4.
         let arrow = |up: bool| INPUT {
@@ -307,35 +399,60 @@ mod platform {
                 },
             },
         };
-        for _ in 0..count {
-            send(&[arrow(false), arrow(true)]);
-        }
+        let inputs = [arrow(false), arrow(true)].repeat(count);
+        is_frontmost(target) && send(&inputs) as usize == inputs.len()
     }
 
-    pub fn send_paste() {
-        send(&[
+    pub fn send_paste(target: Target) -> bool {
+        if !is_frontmost(target) {
+            return false;
+        }
+        let inputs = [
             key(VK_CONTROL, false),
             key(VK_V, false),
             key(VK_V, true),
             key(VK_CONTROL, true),
-        ]);
+        ];
+        let sent = send(&inputs) as usize;
+        if sent > 0 && sent < inputs.len() {
+            // Release keys whose key-up event was rejected with the suffix.
+            if sent == 2 {
+                let _ = send(&[inputs[2]]);
+            }
+            let _ = send(&[inputs[3]]);
+        }
+        sent == inputs.len()
     }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform {
-    use super::Target;
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Target;
     pub fn frontmost() -> Option<Target> {
         None
     }
-    pub fn activate(_target: Target) {}
+    pub fn activate(_target: Target) -> bool {
+        false
+    }
+    pub fn is_frontmost(_target: Target) -> bool {
+        false
+    }
+    pub fn pasta_is_frontmost() -> bool {
+        false
+    }
     pub fn can_send_keys(_prompt: bool) -> bool {
         false
     }
-    pub fn send_paste() {}
-    pub fn send_backspaces(_count: usize) {}
-    pub fn send_left(_count: usize) {}
+    pub fn send_paste(_target: Target) -> bool {
+        false
+    }
+    pub fn send_backspaces(_target: Target, _count: usize) -> bool {
+        false
+    }
+    pub fn send_left(_target: Target, _count: usize) -> bool {
+        false
+    }
 }
 
-use platform::send_paste;
-pub use platform::{activate, can_send_keys, frontmost, send_backspaces};
+pub use platform::{Target, activate, can_send_keys, frontmost};

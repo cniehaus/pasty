@@ -2,11 +2,14 @@
 //! opens a small search window over the current app; Enter inserts the
 //! chosen snippet into that app (see [`crate::paste`]).
 
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-use crate::paste::{self, Outcome, Target};
+use crate::paste::{self, Fallback, Outcome, Target};
 
 const LABEL: &str = "picker";
 /// Tells the page to reload the snippets and clear the search.
@@ -16,11 +19,43 @@ const SHOWN_EVENT: &str = "picker-shown";
 #[derive(Default)]
 pub struct PickerState {
     target: Mutex<Option<Target>>,
+    expansion: Mutex<Option<Expansion>>,
+    next_expansion: AtomicU64,
 }
 
-/// Remembers the active app as the one to insert into.
-pub fn remember_target(app: &AppHandle) {
-    *app.state::<PickerState>().target.lock().unwrap() = paste::frontmost();
+struct Expansion {
+    id: u64,
+    target: Target,
+    presented: bool,
+}
+
+/// Keep expansion targets separate from the window chosen by the picker hotkey.
+pub fn begin_expansion(app: &AppHandle, target: Target, count: usize) -> Option<u64> {
+    let state = app.state::<PickerState>();
+    let mut pending = state.expansion.lock().unwrap();
+    if pending.is_some() || !paste::delete_trigger(target, count) {
+        return None;
+    }
+    let id = state.next_expansion.fetch_add(1, Ordering::Relaxed);
+    *pending = Some(Expansion {
+        id,
+        target,
+        presented: false,
+    });
+    Some(id)
+}
+
+fn take_expansion(app: &AppHandle, id: u64) -> Option<Expansion> {
+    let state = app.state::<PickerState>();
+    let mut pending = state.expansion.lock().unwrap();
+    if pending.as_ref().is_some_and(|expansion| expansion.id == id) {
+        return pending.take();
+    }
+    None
+}
+
+pub fn discard_expansion(app: &AppHandle, id: u64) {
+    take_expansion(app, id);
 }
 
 /// Creates the picker window hidden at start, so it can handle
@@ -59,7 +94,15 @@ pub fn show_emoji(app: &AppHandle) {
 }
 
 fn show_tab(app: &AppHandle, tab: &str) {
-    remember_target(app);
+    let state = app.state::<PickerState>();
+    if let Some(target) = paste::frontmost() {
+        *state.target.lock().unwrap() = Some(target);
+    } else if !app
+        .get_webview_window(LABEL)
+        .is_some_and(|window| window.is_focused().unwrap_or(false))
+    {
+        *state.target.lock().unwrap() = None;
+    }
     present(app);
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.emit(SHOWN_EVENT, tab);
@@ -85,12 +128,25 @@ fn present(app: &AppHandle) {
     }
 }
 
-/// Shows the picker for asking input fields; see [`present`].
+/// Shows the picker for asking an expansion's input fields.
 // Async on purpose: creating a window in a synchronous command deadlocks
 // on Windows (Tauri runs those on the main thread).
 #[tauri::command]
-pub async fn present_picker(app: AppHandle) {
+pub async fn present_expansion(app: AppHandle, id: u64) -> Result<(), String> {
+    {
+        let state = app.state::<PickerState>();
+        let mut pending = state.expansion.lock().unwrap();
+        let expansion = pending
+            .as_mut()
+            .filter(|e| e.id == id)
+            .ok_or("Das Kürzel ist nicht mehr aktiv.")?;
+        if paste::frontmost() != Some(expansion.target) {
+            return Err("Das ursprüngliche Fenster ist nicht mehr aktiv.".into());
+        }
+        expansion.presented = true;
+    }
     present(&app);
+    Ok(())
 }
 
 fn hide(app: &AppHandle) {
@@ -103,10 +159,10 @@ fn hide(app: &AppHandle) {
 /// app gets the focus back; not when the user clicked into another app.
 #[tauri::command]
 pub fn hide_picker(app: AppHandle, restore: bool) {
-    hide(&app);
     let target = app.state::<PickerState>().target.lock().unwrap().take();
+    hide(&app);
     if let (true, Some(target)) = (restore, target) {
-        paste::activate(target);
+        let _ = paste::activate(target);
     }
 }
 
@@ -119,38 +175,83 @@ pub async fn insert_text(
     text: String,
     back: Option<usize>,
 ) -> Result<&'static str, String> {
-    hide(&app);
     let target = app.state::<PickerState>().target.lock().unwrap().take();
-    let back = back.unwrap_or(0);
-    let outcome = tauri::async_runtime::spawn_blocking(move || paste::insert(&text, target, back))
+    hide(&app);
+    insert_at(app, target, text, back.unwrap_or(0)).await
+}
+
+#[tauri::command]
+pub async fn insert_expansion(
+    app: AppHandle,
+    id: u64,
+    text: String,
+    back: Option<usize>,
+) -> Result<&'static str, String> {
+    let expansion = take_expansion(&app, id).ok_or("Das Kürzel ist nicht mehr aktiv.")?;
+    if expansion.presented {
+        hide(&app);
+    }
+    insert_at(app, Some(expansion.target), text, back.unwrap_or(0)).await
+}
+
+async fn insert_at(
+    app: AppHandle,
+    target: Option<Target>,
+    text: String,
+    back: usize,
+) -> Result<&'static str, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || paste::insert(text, target, back))
         .await
-        .map_err(|e| e.to_string())??;
-    report(&app, outcome)
+        .map_err(|e| e.to_string())?;
+    report(&app, result)
 }
 
 /// Pastes a clipboard history entry into the app that was active before.
 #[tauri::command]
 pub async fn insert_history(app: AppHandle, id: u64) -> Result<&'static str, String> {
     let content = crate::history::content(&app, id).ok_or("Eintrag nicht gefunden.")?;
-    hide(&app);
     let target = app.state::<PickerState>().target.lock().unwrap().take();
-    let outcome =
+    hide(&app);
+    let result =
         tauri::async_runtime::spawn_blocking(move || paste::insert_content(content, target))
             .await
-            .map_err(|e| e.to_string())??;
-    report(&app, outcome)
+            .map_err(|e| e.to_string())?;
+    report(&app, result)
 }
 
-fn report(app: &AppHandle, outcome: Outcome) -> Result<&'static str, String> {
+fn report(app: &AppHandle, outcome: Result<Outcome, String>) -> Result<&'static str, String> {
+    let outcome =
+        outcome.inspect_err(|e| crate::notice::error(app, "Einfügen fehlgeschlagen", e))?;
     match outcome {
         Outcome::Pasted => Ok("pasted"),
-        Outcome::OnClipboard => {
+        Outcome::OnClipboard(reason) => {
+            let shortcut = if cfg!(target_os = "macos") {
+                "⌘V"
+            } else {
+                "Strg+V"
+            };
+            let reason = match reason {
+                Fallback::Permission => {
+                    "Erlaube Pasta in den Systemeinstellungen unter „Datenschutz & Sicherheit → Bedienungshilfen“, damit es selbst einfügen kann."
+                }
+                Fallback::Focus => {
+                    "Das ursprüngliche Fenster konnte nicht sicher ausgewählt werden."
+                }
+                Fallback::InputRejected => "Das System hat die simulierten Tastendrücke abgelehnt.",
+            };
+            let message = format!(
+                "{reason}\n\nDer Inhalt liegt in der Zwischenablage. Mit {shortcut} einfügen."
+            );
+            crate::notice::info(app, "In der Zwischenablage", &message);
+            Ok("clipboard")
+        }
+        Outcome::ClipboardChanged => {
             crate::notice::info(
                 app,
-                "In der Zwischenablage",
-                "Der Text liegt in der Zwischenablage – mit ⌘V einfügen.\n\nDamit Pasta ihn selbst einfügen kann, Pasta in den Systemeinstellungen unter „Datenschutz & Sicherheit → Bedienungshilfen“ erlauben.",
+                "Einfügen abgebrochen",
+                "Die Zwischenablage wurde während des Einfügens geändert. Die neuere Kopie bleibt erhalten.",
             );
-            Ok("clipboard")
+            Ok("unchanged")
         }
     }
 }
