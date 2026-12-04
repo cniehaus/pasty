@@ -70,17 +70,6 @@ Stand: 29.11.2026 (Version 0.1.14)
 - [x] **Emoji** im Suchfenster (eigener Reiter, Suchfenster-Kürzel + E, deutsche Suche, meistgenutzte zuerst, mehrere sammeln mit ⇧↩)
   - [ ] Hautfarben (bisher immer die Standardform)
 
-## Vertretungsplan-Mails
-
-- [x] Untis-Tabelle (Kopie mit Tabulatoren) erkennen und als Übersicht pro Lehrkraft einfügen:
-      Suchfenster → „Vertretungsübersicht einfügen“ (Tag abfragen; Vertretung, Tausch mit
-      freien Stunden, Entfall gesammelt, andere Arten mit Namen, Doppelstunden zusammengefasst) – `untis.rs`
-- [ ] Bedeutung des Sternchens (`*VM`) klären (wird bisher unverändert angezeigt)
-- [ ] Eine Mail an alle oder pro Lehrkraft einzeln? (bisher: eine Übersicht mit Abschnitten)
-- [ ] Druckt die Sekretärin die Mail? (dann eine Seite pro Lehrkraft)
-- [ ] Felder „zur Zeit in Raum …“ und Notiz pro Lehrkraft abfragen
-- [ ] Ggf. Lehrerkürzel → Namen (aus einer Liste im gemeinsamen Ordner)
-
 ## Tests und Verteilung
 
 - [ ] Rückmeldung vom Mac-Tester (Aufnahme ab 0.1.3)

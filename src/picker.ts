@@ -1,4 +1,4 @@
-// Picker window with two tabs:
+// Picker window with three tabs:
 // - "Bausteine": search a snippet, Enter inserts it into the app that was
 //   active before (see picker.rs / paste.rs). Most used snippets come first.
 // - "Verlauf": the clipboard history (history.rs); Enter pastes an entry.
@@ -17,7 +17,6 @@ import {
   type Snippet,
   allTriggers,
   choiceVars,
-  getClipboardText,
   inputFields,
   CURSOR_MARK,
   cursorMark,
@@ -44,11 +43,6 @@ const PLACEHOLDERS: Record<Tab, string> = {
   emoji: "Emoji suchen … (z. B. daumen, herz, lachen)",
 };
 
-/** Built-in action: Untis substitution table on the clipboard → overview. */
-interface Special {
-  special: "untis";
-}
-
 interface Choice {
   snippet: Snippet;
   folder: string;
@@ -74,10 +68,8 @@ const IS_MAC = navigator.userAgent.includes("Mac");
 let tab: Tab = "snippets";
 let choices: Choice[] = [];
 let entries: Entry[] = [];
-/** Untis table on the clipboard, with a preview of its overview. */
-let untis: { text: string; preview: string } | null = null;
 /** Shown items of the current tab. */
-let visible: (Choice | Entry | Special)[] = [];
+let visible: (Choice | Entry)[] = [];
 let selected = 0;
 /** While the input fields dialog is open, losing focus must not close. */
 let busy = false;
@@ -160,35 +152,6 @@ async function insertSnippet(c: Choice) {
   recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length);
 }
 
-// --------------------------------------------------------------- untis ---
-
-const today = () => new Date().toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
-
-/** Offers the overview when the clipboard holds a copied Untis table. */
-async function checkUntis() {
-  await refreshClipboard();
-  const text = getClipboardText();
-  const preview = text.includes("Vtr-Nr.")
-    ? await invoke<string | null>("untis_overview", { text, day: today() })
-    : null;
-  untis = preview ? { text, preview } : null;
-  if (tab === "snippets") filter();
-}
-
-async function insertUntis() {
-  if (!untis) return;
-  const values = await askFields(
-    { text: "[[Tag]]", vars: [], formFields: { Tag: { default: today() } } },
-    "Einfügen",
-  );
-  if (values === null) {
-    search.focus();
-    return;
-  }
-  const text = await invoke<string | null>("untis_overview", { text: untis.text, day: values.Tag ?? "" });
-  if (text) await invoke("insert_text", { text });
-}
-
 // ------------------------------------------------------------- history ---
 
 async function loadHistory() {
@@ -262,8 +225,7 @@ function tabKey(e: KeyboardEvent): Tab | null {
 
 // ---------------------------------------------------------------- list ---
 
-const isEntry = (item: Choice | Entry | Special): item is Entry => "kind" in item;
-const isSpecial = (item: Choice | Entry | Special): item is Special => "special" in item;
+const isEntry = (item: Choice | Entry): item is Entry => "kind" in item;
 
 function setTab(next: Tab) {
   tab = next;
@@ -291,7 +253,7 @@ function filter() {
   if (tab === "history") {
     visible = q ? entries.filter((e) => e.kind === "text" && e.text.toLowerCase().includes(q)) : entries;
   } else if (!q) {
-    visible = untis ? [{ special: "untis" }, ...choices] : choices;
+    visible = choices;
   } else {
     // Trigger matches first, then title, then text.
     const score = (c: Choice) => {
@@ -306,15 +268,12 @@ function filter() {
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s)
       .map((x) => x.c);
-    if (untis && ["vertretung", "untis"].some((w) => w.includes(q) || q.includes(w))) {
-      visible = [{ special: "untis" }, ...visible];
-    }
   }
   selected = 0;
   renderList();
 }
 
-function listItem(item: Choice | Entry | Special): HTMLButtonElement {
+function listItem(item: Choice | Entry): HTMLButtonElement {
   const button = document.createElement("button");
   button.className = "item";
   button.setAttribute("role", "option");
@@ -325,13 +284,7 @@ function listItem(item: Choice | Entry | Special): HTMLButtonElement {
     el.textContent = text;
     return el;
   };
-  if (isSpecial(item)) {
-    button.append(
-      span("title", "Vertretungsübersicht einfügen"),
-      span("trigger", ""),
-      span("folder", "aus der Untis-Kopie in der Zwischenablage"),
-    );
-  } else if (isEntry(item)) {
+  if (isEntry(item)) {
     if (item.kind === "image") {
       const img = document.createElement("img");
       img.className = "thumb";
@@ -397,11 +350,6 @@ function updateSelection() {
     $("preview-title").textContent = "";
     return;
   }
-  if (isSpecial(item)) {
-    $("preview-title").textContent = "Vorschau – ↩ fragt nach dem Tag";
-    preview.textContent = untis?.preview ?? "";
-    return;
-  }
   if (isEntry(item)) {
     $("preview-title").textContent = when(item.time);
     $("pin").textContent = item.pinned ? "Lösen" : "Anheften";
@@ -437,8 +385,7 @@ async function insert() {
   if (!item || busy) return;
   busy = true;
   try {
-    if (isSpecial(item)) await insertUntis();
-    else if (isEntry(item)) await invoke("insert_history", { id: item.id });
+    if (isEntry(item)) await invoke("insert_history", { id: item.id });
     else await insertSnippet(item);
   } catch (e) {
     console.error(e);
@@ -549,7 +496,6 @@ void listen<Tab>("picker-shown", (e) => {
   search.focus();
   void load();
   void loadHistory();
-  void checkUntis();
 });
 
 setTab("snippets");

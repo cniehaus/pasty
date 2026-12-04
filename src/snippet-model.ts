@@ -234,11 +234,6 @@ export async function refreshClipboard() {
   clipboardText = await invoke<string>("clipboard_text");
 }
 
-/** Clipboard text as of the last refreshClipboard(). */
-export function getClipboardText(): string {
-  return clipboardText ?? "";
-}
-
 const preset = (name: string) => PRESET_VARS.find((p) => p.var.name === name)?.var;
 
 /** Date/time stamps that are always available; the first is the default. */
