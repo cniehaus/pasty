@@ -81,6 +81,8 @@ Ziel: Bildschirmfotos aufnehmen und mit Text und Nummern 1/2/3/4 annotieren.
   weißer Hintergrundkasten für Lesbarkeit.
 - Objekte auswählen, verschieben, löschen.
 - Rückgängig / Wiederholen.
+- Deckende Schwärzung hat bei überlappenden Masken Vorrang. Pixeln, Unschärfe
+  und Lupe beziehen für geschwärzte Bereiche nur die abgedeckten Pixel ein.
 - Die Miniaturleiste zeigt die letzten 20 Aufnahmen der laufenden Sitzung.
   Neue Aufnahmen verdrängen die ältesten auch im geöffneten Editor. Die
   verbleibenden Aufnahmen behalten ihre Rückgängig-Historie. Der

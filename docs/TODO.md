@@ -7,8 +7,8 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 
 ## Stabilität
 
-- [ ] **Schwärzung:** Überlappende Pixel- und Unschärfemasken dürfen keine
-      deckend geschwärzten Bereiche übermalen. Ausgabe mit und ohne Lupe prüfen.
+- [x] **Schwärzung:** Deckende Masken haben Vorrang. Pixeln, Unschärfe und
+      Lupe verwenden die abgedeckten Bilddaten. PNG-Ausgabe mit und ohne Lupe geprüft.
 - [ ] **Bausteindateien:** Beim Speichern übersprungene oder fehlerhafte YAML-Dateien
       erhalten. Dateien nur bei einer ausdrücklich gewählten Löschung oder
       Umbenennung entfernen.

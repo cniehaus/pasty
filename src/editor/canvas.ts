@@ -107,6 +107,8 @@ export class AnnotationCanvas {
   private readonly highlightGroup = new Konva.Group();
   /** Redactions sit directly on the image, below the highlighter. */
   private readonly redactGroup = new Konva.Group();
+  private readonly redactPreview = new Konva.Group({ listening: false });
+  private readonly solidGroup = new Konva.Group();
   /** Dimming around spotlights. */
   private readonly dimLayer = new Konva.Layer({ listening: false });
   private readonly dimShape: Konva.Shape;
@@ -123,8 +125,10 @@ export class AnnotationCanvas {
   });
   /** Derived images, keyed by what they depend on. */
   private readonly cache = new Map<string, HTMLCanvasElement>();
+  /** Source for effects that sample pixels near a solid mask. */
+  private solidSource: { key: string; image: Picture } | null = null;
   /** Image with all redactions applied; source for lenses and blur. */
-  private base: { key: string; canvas: HTMLCanvasElement } | null = null;
+  private base: { key: string; image: Picture } | null = null;
   private drawing: { start: Point; preview: Konva.Group; draft: Annotation | null } | null = null;
   /** Set after a drag-draw so the trailing click doesn't also act. */
   private suppressClick = false;
@@ -163,6 +167,8 @@ export class AnnotationCanvas {
       new Konva.Image({ image, width: size.width, height: size.height, listening: false }),
       this.blurNode,
       this.redactGroup,
+      this.redactPreview,
+      this.solidGroup,
       this.highlightGroup,
     );
     this.dimShape = new Konva.Shape({
@@ -217,10 +223,12 @@ export class AnnotationCanvas {
     const { width: w, height: h } = this.shown();
     const ratio = Math.min(maxWidth / w, maxHeight / h, 1) / this.scale;
     this.uiLayer.visible(false);
+    this.redactPreview.visible(false);
     try {
       return this.stage.toDataURL({ pixelRatio: ratio });
     } finally {
       this.uiLayer.visible(true);
+      this.redactPreview.visible(true);
     }
   }
 
@@ -301,11 +309,10 @@ export class AnnotationCanvas {
     // Nodes are recreated, so a pending mouseleave would never fire.
     this.stage.container().style.cursor = "";
     this.redactGroup.destroyChildren();
+    this.solidGroup.destroyChildren();
     this.highlightGroup.destroyChildren();
     this.annotationLayer.destroyChildren();
     this.spotlights = [];
-
-
     this.updateBase(annotations.filter((a): a is Redaction => a.kind === "redact"));
     const blur = annotations.some((a) => a.kind === "magnifier" && a.blurOutside);
     if (blur) this.blurNode.image(this.blurredBase());
@@ -327,8 +334,9 @@ export class AnnotationCanvas {
       node.on("dragend", () => this.callbacks.onTranslate(a.id, node.x() - origin.x, node.y() - origin.y));
       // Areas don't catch clicks of other tools, so one can draw over them.
       if (AREA_KINDS.includes(a.kind)) node.listening(this.tool === "select" || this.tool === a.kind);
-      const target =
-        a.kind === "highlight" ? this.highlightGroup : a.kind === "redact" ? this.redactGroup : this.annotationLayer;
+      let target: Konva.Container = this.annotationLayer;
+      if (a.kind === "highlight") target = this.highlightGroup;
+      if (a.kind === "redact") target = a.redactMode === "solid" ? this.solidGroup : this.redactGroup;
       target.add(node);
       if (a.kind === "spotlight") {
         this.spotlights.push({ node, spot: a });
@@ -356,7 +364,7 @@ export class AnnotationCanvas {
     let top = full.y;
     let right = full.x + full.width;
     let bottom = full.y + full.height;
-    const layers = [this.annotationLayer, this.redactGroup, this.highlightGroup];
+    const layers = [this.annotationLayer, this.redactGroup, this.solidGroup, this.highlightGroup];
     for (const layer of layers) {
       for (const node of layer.getChildren()) {
         // Clipped content (a lens' zoomed image) doesn't count; the ring
@@ -385,6 +393,7 @@ export class AnnotationCanvas {
   async exportPng(scale = 1): Promise<Blob> {
     const r = this.region;
     this.uiLayer.visible(false);
+    this.redactPreview.visible(false);
     this.backdropLayer.visible(false);
     this.stage.scale({ x: 1, y: 1 });
     this.stage.size({ width: r.width, height: r.height });
@@ -397,13 +406,14 @@ export class AnnotationCanvas {
     } finally {
       this.applyFit();
       this.uiLayer.visible(true);
+      this.redactPreview.visible(true);
       this.backdropLayer.visible(true);
     }
   }
 
   /** Drawn area of an annotation, in image pixels (null if not drawn). */
   boundsOf(id: string): Rect | null {
-    for (const layer of [this.annotationLayer, this.redactGroup, this.highlightGroup]) {
+    for (const layer of [this.annotationLayer, this.redactGroup, this.solidGroup, this.highlightGroup]) {
       const node = layer.getChildren().find((n) => n.id() === id);
       if (node) return node.getClientRect({ relativeTo: layer as Konva.Container });
     }
@@ -421,6 +431,7 @@ export class AnnotationCanvas {
     this.transformer.nodes([]);
     this.baseLayer.listening(false);
     this.redactGroup.listening(false);
+    this.solidGroup.listening(false);
     this.annotationLayer.listening(false);
 
     const full = this.fullImage();
@@ -597,6 +608,7 @@ export class AnnotationCanvas {
     this.cropUi = null;
     this.baseLayer.listening(true);
     this.redactGroup.listening(true);
+    this.solidGroup.listening(true);
     this.annotationLayer.listening(true);
     this.applyFit();
   }
@@ -817,7 +829,8 @@ export class AnnotationCanvas {
   private drawRedaction(group: Konva.Group, r: Redaction): void {
     group.position({ x: r.x, y: r.y });
     if (r.redactMode === "solid") {
-      group.add(new Konva.Rect({ width: r.width, height: r.height, fill: r.color }));
+      const bounds = solidBounds(r);
+      group.add(new Konva.Rect({ ...bounds, x: bounds.x - r.x, y: bounds.y - r.y, fill: r.color }));
       return;
     }
     // Show the matching part of a fully processed copy of the image; the
@@ -960,6 +973,7 @@ export class AnnotationCanvas {
   /** Whole image processed with a redaction's mode and strength. */
   private redactedImage(r: Redaction): HTMLCanvasElement {
     const [w, h] = [this.imageWidth, this.imageHeight];
+    const source = this.solidSource?.image ?? this.image;
     if (r.redactMode === "pixelate") {
       const block = pixelBlockSize(r.size, this.pixelRatio);
       return this.derived(`pixelate:${block}`, (ctx) => {
@@ -967,47 +981,66 @@ export class AnnotationCanvas {
         const small = document.createElement("canvas");
         small.width = Math.ceil(w / block);
         small.height = Math.ceil(h / block);
-        small.getContext("2d")!.drawImage(this.image, 0, 0, small.width, small.height);
+        small.getContext("2d")!.drawImage(source, 0, 0, small.width, small.height);
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(small, 0, 0, small.width * block, small.height * block);
       });
     }
     const radius = redactBlurRadius(r.size, this.pixelRatio);
-    return this.derived(`blur:${radius}`, (ctx) => drawBlurred(ctx, this.image, radius));
+    return this.derived(`blur:${radius}`, (ctx) => drawBlurred(ctx, source, radius));
+  }
+
+  private updateSolidSource(solids: Redaction[]): Picture {
+    const key = JSON.stringify(solids.map(({ id: _, ...r }) => r));
+    if (this.solidSource?.key === key) return this.solidSource.image;
+    // Effects must be rebuilt from the newly masked source. Keeping them would
+    // let filtering sample old pixels just outside the solid rectangle.
+    this.cache.clear();
+    const image = solids.length === 0 ? this.image : this.derived("solid-source", (ctx) => {
+      ctx.drawImage(this.image, 0, 0);
+      paintSolidMasks(ctx, solids);
+    });
+    this.solidSource = { key, image };
+    return image;
   }
 
   /** Rebuilds the redacted base image when the redactions changed. */
   private updateBase(redactions: Redaction[]): void {
     const key = JSON.stringify(redactions.map(({ id: _, ...r }) => r));
-    if (this.base?.key === key) return;
+    if ((this.base?.key ?? "[]") === key) return;
+    this.cache.delete("outside");
+    const solids = redactions.filter((r) => r.redactMode === "solid");
+    const source = this.updateSolidSource(solids);
     if (redactions.length === 0) {
       this.base = null;
+      return;
+    }
+    const effects = redactions.filter((r) => r.redactMode !== "solid");
+    if (!effects.length) {
+      this.base = { key, image: source };
       return;
     }
     const canvas = document.createElement("canvas");
     canvas.width = this.imageWidth;
     canvas.height = this.imageHeight;
     const ctx = canvas.getContext("2d")!;
-    ctx.drawImage(this.image, 0, 0);
-    for (const r of redactions) {
-      if (r.redactMode === "solid") {
-        ctx.fillStyle = r.color;
-        ctx.fillRect(r.x, r.y, r.width, r.height);
-      } else {
-        ctx.drawImage(this.redactedImage(r), r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
-      }
+    ctx.drawImage(source, 0, 0);
+    for (const r of effects) {
+      ctx.drawImage(this.redactedImage(r), r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
     }
-    this.base = { key, canvas };
+    // Solid masks also win in the composited image that the magnifier samples.
+    paintSolidMasks(ctx, solids);
+    this.base = { key, image: canvas };
   }
 
   private baseImage(): Picture {
-    return this.base?.canvas ?? this.image;
+    return this.base?.image ?? this.image;
   }
 
   /** Base image blurred, shown beneath lenses with `blurOutside`. */
   private blurredBase(): HTMLCanvasElement {
     const source = this.baseImage();
-    return this.derived(`outside:${this.base?.key ?? ""}`, (ctx) =>
+    return this.derived("outside", (ctx) =>
       drawBlurred(ctx, source, BLUR_RADIUS * this.pixelRatio),
     );
   }
@@ -1145,7 +1178,8 @@ export class AnnotationCanvas {
       preview.add(this.createNode(draft));
       // A highlighter only blends ("multiply") with the image in the image's
       // own layer; in the UI layer the preview would look opaque.
-      const layer = draft.kind === "highlight" ? this.highlightGroup : this.uiLayer;
+      let layer = draft.kind === "highlight" ? this.highlightGroup : this.uiLayer;
+      if (draft.kind === "redact" && draft.redactMode !== "solid") layer = this.redactPreview;
       if (preview.getParent() !== layer) preview.moveTo(layer);
     }
   }
@@ -1159,6 +1193,21 @@ export class AnnotationCanvas {
       this.suppressClick = true;
       this.callbacks.onDraw(draft);
     }
+  }
+}
+
+/** Cover the entire source pixel at each edge, including fractional positions. */
+function solidBounds(r: Redaction): Rect {
+  const x = Math.floor(r.x);
+  const y = Math.floor(r.y);
+  return { x, y, width: Math.ceil(r.x + r.width) - x, height: Math.ceil(r.y + r.height) - y };
+}
+
+function paintSolidMasks(ctx: CanvasRenderingContext2D, solids: readonly Redaction[]) {
+  for (const solid of solids) {
+    const { x, y, width, height } = solidBounds(solid);
+    ctx.fillStyle = solid.color;
+    ctx.fillRect(x, y, width, height);
   }
 }
 
