@@ -1,0 +1,183 @@
+//! Temporary clipboard writes carry the revision that owns the pending restore.
+
+#[cfg(target_os = "macos")]
+mod native {
+    use objc2::{rc::Retained, runtime::ProtocolObject};
+    use objc2_app_kit::{
+        NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting,
+    };
+    use objc2_foundation::{NSArray, NSString};
+
+    type Item = Retained<ProtocolObject<dyn NSPasteboardWriting>>;
+
+    pub struct Temporary {
+        pub revision: isize,
+        previous: Vec<Item>,
+    }
+
+    impl Temporary {
+        pub fn put(text: &str, expected: isize) -> Result<Option<Self>, String> {
+            let board = NSPasteboard::generalPasteboard();
+            if board.changeCount() != expected {
+                return Ok(None);
+            }
+            // Pasteboard items belong to their original pasteboard. Copy the
+            // data into new items, including format and privacy metadata.
+            let mut previous = Vec::new();
+            if let Some(items) = board.pasteboardItems() {
+                for original in items.iter() {
+                    let item = NSPasteboardItem::new();
+                    for kind in original.types().iter() {
+                        let data = original.dataForType(&kind)
+                            .ok_or("Das bisherige Zwischenablageformat konnte nicht gelesen werden.")?;
+                        if !item.setData_forType(&data, &kind) {
+                            return Err("Die bisherige Zwischenablage konnte nicht gesichert werden.".into());
+                        }
+                    }
+                    previous.push(ProtocolObject::from_retained(item));
+                }
+            }
+
+            let item = NSPasteboardItem::new();
+            let transient = NSString::from_str("org.nspasteboard.TransientType");
+            if !item.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
+                || !item.setString_forType(&NSString::from_str("Pasta"), &transient)
+            {
+                return Err("Der Baustein konnte nicht vorbereitet werden.".into());
+            }
+            let items = NSArray::from_retained_slice(&[ProtocolObject::from_retained(item)]);
+            let Some(revision) = replace(&board, expected, &items)? else {
+                return Ok(None);
+            };
+            Ok(Some(Self { revision, previous }))
+        }
+
+        pub fn restore(self) -> Result<(), String> {
+            let board = NSPasteboard::generalPasteboard();
+            if let Some(revision) = replace(
+                &board,
+                self.revision,
+                &NSArray::from_retained_slice(&self.previous),
+            )? {
+                crate::history::ignore_revision(revision);
+            }
+            Ok(())
+        }
+    }
+
+    fn replace(
+        board: &NSPasteboard,
+        expected: isize,
+        items: &NSArray<ProtocolObject<dyn NSPasteboardWriting>>,
+    ) -> Result<Option<isize>, String> {
+        // AppKit has no conditional clipboard write. Compare as close as
+        // possible to the clear, and use the generation returned by AppKit.
+        if board.changeCount() != expected {
+            return Ok(None);
+        }
+        let revision = board.clearContents();
+        if !items.is_empty() && !board.writeObjects(items) {
+            return Err("Die Zwischenablage konnte nicht geschrieben werden.".into());
+        }
+        Ok(Some(revision))
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod native {
+    use clipboard_win::{Clipboard, formats, raw};
+
+    pub struct Temporary {
+        pub revision: isize,
+        previous: Vec<(u32, Vec<u8>)>,
+    }
+
+    impl Temporary {
+        pub fn put(text: &str, expected: isize) -> Result<Option<Self>, String> {
+            let _guard = Clipboard::new_attempts(5).map_err(err)?;
+            if super::revision() != expected {
+                return Ok(None);
+            }
+            // Read and replace under the same Windows clipboard lock, so the
+            // revision we return belongs to our write, even on a busy system.
+            let previous = snapshot()?;
+            let transient = raw::register_format("ExcludeClipboardContentFromMonitorProcessing")
+                .ok_or("Das Zwischenablageformat konnte nicht registriert werden.")?;
+            raw::set_string(text).map_err(err)?;
+            raw::set_without_clear(transient.get(), &[0; 4]).map_err(err)?;
+            Ok(Some(Self { revision: super::revision(), previous }))
+        }
+
+        pub fn restore(self) -> Result<(), String> {
+            let _guard = Clipboard::new_attempts(5).map_err(err)?;
+            if super::revision() == self.revision {
+                raw::empty().map_err(err)?;
+                for (format, bytes) in self.previous {
+                    raw::set_without_clear(format, &bytes).map_err(err)?;
+                }
+                crate::history::ignore_revision(super::revision());
+            }
+            Ok(())
+        }
+    }
+
+    fn snapshot() -> Result<Vec<(u32, Vec<u8>)>, String> {
+        // Include common HGLOBAL formats and privacy flags. Formats backed
+        // by GDI handles cannot be copied as raw bytes. Windows can provide
+        // a DIB for bitmap data.
+        let mut supported = vec![
+            formats::CF_UNICODETEXT,
+            formats::CF_DIB,
+            formats::CF_DIBV5,
+            formats::CF_HDROP,
+        ];
+        for name in [
+            "PNG",
+            "HTML Format",
+            "Rich Text Format",
+            "ExcludeClipboardContentFromMonitorProcessing",
+            "Clipboard Viewer Ignore",
+            "CanIncludeInClipboardHistory",
+            "CanUploadToCloudClipboard",
+        ] {
+            if let Some(format) = raw::register_format(name) {
+                supported.push(format.get());
+            }
+        }
+
+        let mut previous = Vec::new();
+        for format in supported.into_iter().filter(|&f| raw::is_format_avail(f)) {
+            let mut bytes = Vec::new();
+            raw::get_vec(format, &mut bytes).map_err(err)?;
+            previous.push((format, bytes));
+        }
+        if previous.is_empty() && raw::count_formats().is_some_and(|count| count > 0) {
+            return Err("Das bisherige Zwischenablageformat kann nicht automatisch wiederhergestellt werden.".into());
+        }
+        Ok(previous)
+    }
+
+    fn err(e: impl std::fmt::Display) -> String {
+        e.to_string()
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod native {
+    pub struct Temporary {
+        pub revision: isize,
+    }
+
+    impl Temporary {
+        pub fn put(_: &str, _: isize) -> Result<Option<Self>, String> {
+            Ok(None)
+        }
+
+        pub fn restore(self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+}
+
+pub use crate::history::clipboard_revision as revision;
+pub use native::Temporary;

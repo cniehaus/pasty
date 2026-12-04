@@ -2926,6 +2926,7 @@ name = "pasta"
 version = "0.1.25"
 dependencies = [
  "arboard",
+ "clipboard-win",
  "image",
  "log",
  "objc2",

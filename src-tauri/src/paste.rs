@@ -7,7 +7,9 @@
 //! (System Settings → Privacy & Security → Accessibility). Without it the
 //! text stays on the clipboard and the user pastes it themselves.
 
-use std::{thread, time::Duration};
+mod clipboard;
+
+use std::{sync::Mutex, thread, time::Duration};
 
 /// Time for the target app to come to the front before pasting.
 const ACTIVATE_DELAY: Duration = Duration::from_millis(180);
@@ -16,15 +18,19 @@ const RESTORE_DELAY: Duration = Duration::from_millis(900);
 /// Time for the target app to insert the text before the cursor moves.
 const CURSOR_DELAY: Duration = Duration::from_millis(150);
 
-/// The app (macOS: process id) or window (Windows: HWND) to paste into.
-#[derive(Debug, Clone, Copy)]
-pub struct Target(isize);
+/// Serializes Pasta's own paste operations, including their delayed restores.
+static PASTE_LOCK: Mutex<()> = Mutex::new(());
 
-/// What happened when inserting.
+pub enum Fallback {
+    Permission,
+    Focus,
+    InputRejected,
+}
+
 pub enum Outcome {
     Pasted,
-    /// Text is on the clipboard, but keys couldn't be simulated.
-    OnClipboard,
+    OnClipboard(Fallback),
+    ClipboardChanged,
 }
 
 /// What to insert.
@@ -38,23 +44,12 @@ pub enum Content {
     },
 }
 
-/// Puts a snippet's text into `target`: clipboard, activate, paste, then
-/// the previous clipboard comes back. Not recorded in the history. Blocks
-/// for about a second; call it off the main thread.
-///
-/// `back`: afterwards move the cursor this many characters to the left
-/// (espanso's `$|$` marks where the cursor should end up).
-pub fn insert(text: &str, target: Option<Target>, back: usize) -> Result<Outcome, String> {
-    crate::history::suppress(true);
-    let result = paste(Content::Text(text.to_string()), target, true, back);
-    // The restored clipboard must not count as a new copy either.
-    thread::sleep(Duration::from_millis(600));
-    crate::history::suppress(false);
-    result
+/// Inserts text, restoring the original clipboard if it still belongs to us.
+pub fn insert(text: String, target: Option<Target>, back: usize) -> Result<Outcome, String> {
+    paste(Content::Text(text), target, true, back)
 }
 
-/// Pastes a history entry; it stays on the clipboard (and moves to the
-/// top of the history), as one expects from a clipboard manager.
+/// History entries stay on the clipboard, ready to be pasted again.
 pub fn insert_content(content: Content, target: Option<Target>) -> Result<Outcome, String> {
     paste(content, target, false, 0)
 }
@@ -65,73 +60,87 @@ fn paste(
     restore: bool,
     back: usize,
 ) -> Result<Outcome, String> {
-    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    let previous = restore.then(|| Saved::take(&mut clipboard));
-    match content {
-        Content::Text(text) => clipboard.set_text(text),
-        Content::Image {
-            width,
-            height,
-            bytes,
-        } => clipboard.set_image(arboard::ImageData {
-            width,
-            height,
-            bytes: bytes.into(),
-        }),
+    let _operation = PASTE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let original = clipboard::revision();
+    let target = ready_target(target);
+    if clipboard::revision() != original {
+        return Ok(Outcome::ClipboardChanged);
     }
-    .map_err(|e| e.to_string())?;
+    let temporary = match (&content, &target) {
+        (Content::Text(text), Ok(_)) if restore => {
+            let Some(temporary) = clipboard::Temporary::put(text, original)? else {
+                return Ok(Outcome::ClipboardChanged);
+            };
+            Some(temporary)
+        }
+        _ => {
+            put_on_clipboard(content)?;
+            None
+        }
+    };
+    let revision = temporary.as_ref().map_or_else(clipboard::revision, |t| t.revision);
+    let target = match target {
+        Ok(target) => target,
+        Err(reason) => return Ok(Outcome::OnClipboard(reason)),
+    };
 
-    if !can_send_keys(true) {
-        // Leave it on the clipboard; the user pastes it.
-        log::debug!("paste: no permission to send keys, left on the clipboard");
-        return Ok(Outcome::OnClipboard);
+    if clipboard::revision() != revision {
+        return Ok(Outcome::ClipboardChanged);
     }
-    log::debug!("paste: into {target:?}, restore clipboard: {restore}");
-    if let Some(target) = target {
-        activate(target);
+    if !platform::is_frontmost(target) {
+        return Ok(Outcome::OnClipboard(Fallback::Focus));
     }
-    thread::sleep(ACTIVATE_DELAY);
-    send_paste();
+    if !platform::send_paste(target) {
+        return Ok(Outcome::OnClipboard(Fallback::InputRejected));
+    }
     if back > 0 {
-        // Let the app insert the text before moving the cursor.
         thread::sleep(CURSOR_DELAY);
-        platform::send_left(back);
+        if platform::is_frontmost(target) && clipboard::revision() == revision {
+            let _ = platform::send_left(target, back);
+        }
     }
-    if let Some(previous) = previous {
+
+    if let Some(temporary) = temporary {
         thread::sleep(RESTORE_DELAY);
-        previous.restore(&mut clipboard);
+        if let Err(e) = temporary.restore() {
+            log::warn!("clipboard not restored: {e}");
+        }
     }
     Ok(Outcome::Pasted)
 }
 
-/// Clipboard content saved before inserting (text and images only).
-enum Saved {
-    Text(String),
-    Image(arboard::ImageData<'static>),
-    Nothing,
+fn ready_target(target: Option<Target>) -> Result<Target, Fallback> {
+    if !can_send_keys(true) {
+        return Err(Fallback::Permission);
+    }
+    let target = target.ok_or(Fallback::Focus)?;
+    if platform::is_frontmost(target) {
+        return Ok(target);
+    }
+    // A user who switched to a third app has taken over the focus. Only
+    // reactivate the target while Pasta itself still owns the foreground.
+    if !platform::pasta_is_frontmost() || !activate(target) {
+        return Err(Fallback::Focus);
+    }
+    thread::sleep(ACTIVATE_DELAY);
+    platform::is_frontmost(target).then_some(target).ok_or(Fallback::Focus)
 }
 
-impl Saved {
-    fn take(clipboard: &mut arboard::Clipboard) -> Self {
-        if let Ok(text) = clipboard.get_text() {
-            Saved::Text(text)
-        } else if let Ok(image) = clipboard.get_image() {
-            Saved::Image(image.to_owned_img())
-        } else {
-            Saved::Nothing
-        }
-    }
+fn put_on_clipboard(content: Content) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    match content {
+        Content::Text(text) => clipboard.set_text(text),
+        Content::Image { width, height, bytes } => clipboard.set_image(arboard::ImageData {
+            width,
+            height,
+            bytes: bytes.into(),
+        }),
+    }.map_err(|e| e.to_string())
+}
 
-    fn restore(self, clipboard: &mut arboard::Clipboard) {
-        let result = match self {
-            Saved::Text(text) => clipboard.set_text(text),
-            Saved::Image(image) => clipboard.set_image(image),
-            Saved::Nothing => clipboard.clear(),
-        };
-        if let Err(e) = result {
-            log::warn!("clipboard not restored: {e}");
-        }
-    }
+/// Delete the trigger only in the target captured when it was recognized.
+pub fn delete_trigger(target: Target, count: usize) -> bool {
+    can_send_keys(false) && platform::is_frontmost(target) && platform::send_backspaces(target, count)
 }
 
 // ---------------------------------------------------------------- macOS ---
