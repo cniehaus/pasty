@@ -2941,6 +2941,8 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-log",
+ "windows",
+ "windows-collections",
  "windows-sys 0.61.2",
  "xcap",
 ]

@@ -830,6 +830,24 @@ async function saveAs() {
   if (path) await saveTo(path);
 }
 
+/** Opens the system share sheet (Mail, messengers, AirDrop …) for the image. */
+async function shareImage() {
+  finishEditing();
+  if (!doc) return;
+  try {
+    const png = await renderPng();
+    const r = $<HTMLButtonElement>("#share").getBoundingClientRect();
+    await invoke("share_png", png, {
+      headers: {
+        [PATH_HEADER]: encodeURIComponent(defaultFileName()),
+        "x-pasta-anchor": [r.left, r.top, r.width, r.height].join(","),
+      },
+    });
+  } catch (e) {
+    toast(`Teilen fehlgeschlagen: ${e}`, true);
+  }
+}
+
 let printUrl: string | undefined;
 
 /** Prints only the annotated image (the page's print styles hide the rest). */
@@ -930,6 +948,7 @@ function buildPanels() {
   $("#copy").addEventListener("click", () => void copyToClipboard());
   $("#save").addEventListener("click", () => void saveTo(defaultFileName()));
   $("#save-as").addEventListener("click", () => void saveAs());
+  $("#share").addEventListener("click", () => void shareImage());
   $("#print").addEventListener("click", () => void printImage());
   $("#delete").addEventListener("click", deleteSelected);
   setupHelpMenu();
@@ -1091,7 +1110,7 @@ function updatePanels() {
 
   $<HTMLButtonElement>("#undo").disabled = !doc?.history.canUndo;
   $<HTMLButtonElement>("#redo").disabled = !doc?.history.canRedo;
-  for (const id of ["#copy", "#save", "#save-as", "#print"]) $<HTMLButtonElement>(id).disabled = !doc;
+  for (const id of ["#copy", "#save", "#save-as", "#share", "#print"]) $<HTMLButtonElement>(id).disabled = !doc;
 
   const index = doc ? docs.indexOf(doc) : -1;
   $("#zoom").hidden = !canvas;

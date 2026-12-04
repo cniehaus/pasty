@@ -88,6 +88,11 @@ Ziel: Bildschirmfotos aufnehmen und mit Text und Nummern 1/2/3/4 annotieren.
   Zwischenablage, direkt in Outlook, Thunderbird und Apple Mail einfügbar.
 - **Speichern** als PNG, standardmäßig in `Bilder/Pasta` (wird bei Bedarf
   angelegt); alternativ „Speichern unter …“.
+- **Teilen** (Symbol Kasten mit Pfeil nach oben) öffnet das Teilen-Menü des Systems (macOS: Mail,
+  Nachrichten, AirDrop …; Windows 11: Outlook, WhatsApp, Teams, Nearby
+  Sharing … – je nach installierten Apps). Das PNG liegt dafür im
+  Temp-Ordner `Pasta-Teilen` und wird nach einem Tag gelöscht. Code:
+  `share.rs`.
 
 ### 4.4 Nicht im MVP
 

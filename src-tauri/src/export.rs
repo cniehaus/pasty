@@ -53,14 +53,14 @@ pub async fn save_png(app: AppHandle, request: Request<'_>) -> Result<String, St
     Ok(target.to_string_lossy().into_owned())
 }
 
-fn raw_body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
+pub(crate) fn raw_body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
     match request.body() {
         InvokeBody::Raw(bytes) => Ok(bytes),
         InvokeBody::Json(_) => Err("expected raw PNG body".into()),
     }
 }
 
-fn path_header(request: &Request<'_>) -> Result<String, String> {
+pub(crate) fn path_header(request: &Request<'_>) -> Result<String, String> {
     let value = request
         .headers()
         .get(PATH_HEADER)
@@ -107,7 +107,7 @@ fn percent_decode(input: &str) -> Result<String, String> {
     String::from_utf8(out).map_err(err)
 }
 
-fn err(e: impl std::fmt::Display) -> String {
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 

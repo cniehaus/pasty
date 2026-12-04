@@ -19,6 +19,7 @@ mod overlay;
 mod paste;
 mod picker;
 mod settings;
+mod share;
 mod shortcuts;
 mod snippets;
 mod stats;
@@ -330,6 +331,7 @@ pub fn run() {
             overlay::finish_window,
             export::copy_png,
             export::save_png,
+            share::share_png,
             editor::print_editor,
             editor::list_captures,
             editor::remove_capture,
