@@ -18,7 +18,7 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
       Kürzel fortsetzt, bevor Pasta das kürzere ersetzt.
 - [ ] **PNG-Export:** Die sichtbare Zeichenfläche vor der asynchronen PNG-Kodierung
       auf Ansichtsgröße zurücksetzen ([#17](https://github.com/cniehaus/pasty/issues/17)).
-- [ ] **Lupe am Bildrand:** Ring und Schatten dürfen die Bildfläche nicht vergrößern
+- [x] **Lupe am Bildrand:** Ring und Schatten werden am Bildrand abgeschnitten
       ([#15](https://github.com/cniehaus/pasty/issues/15)).
 - [ ] **Windows-Fensteraufnahme:** Schwarzes Editorbild mit und ohne laufende
       NVIDIA-Aufnahme prüfen ([#5](https://github.com/cniehaus/pasty/issues/5)).

@@ -225,8 +225,7 @@ export function cropOf(annotations: readonly Annotation[]): Crop | undefined {
 }
 
 /**
- * Keeps magnifiers whole inside `area` (the image or its crop): beyond the
- * image there is nothing to magnify, and the export would grow around it.
+ * Keeps each magnifier's circle within the image or its crop.
  */
 export function fitMagnifiers(annotations: readonly Annotation[], area: Rect): Annotation[] {
   const crop = cropOf(annotations);

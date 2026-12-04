@@ -40,8 +40,6 @@ export const TEXT_LINE_HEIGHT = 1.2;
 const SELECTION_COLOR = "#1e88e5";
 /** Largest view zoom: this many screen pixels per real pixel. */
 const MAX_ZOOM = 8;
-/** Name of groups whose content is clipped (see contentBounds). */
-const CLIPPED = "clipped";
 /** Blur radius outside magnifiers, in logical points. */
 const BLUR_RADIUS = 6;
 /** Minimum drag distance (screen pixels) that counts as drawing. */
@@ -114,6 +112,9 @@ export class AnnotationCanvas {
   private readonly dimShape: Konva.Shape;
   private spotlights: { node: Konva.Group; spot: Spotlight }[] = [];
   private readonly annotationLayer = new Konva.Layer();
+  /** Lenses sample the image and are clipped to it, including their decoration. */
+  private readonly magnifierGroup: Konva.Group;
+  private readonly annotationGroup = new Konva.Group();
   /** Selection UI and drag previews; hidden when exporting. */
   private readonly uiLayer = new Konva.Layer();
   private readonly transformer = new Konva.Transformer({
@@ -176,6 +177,8 @@ export class AnnotationCanvas {
       visible: false,
     });
     this.dimLayer.add(this.dimShape);
+    this.magnifierGroup = new Konva.Group({ clip: this.fullImage() });
+    this.annotationLayer.add(this.magnifierGroup, this.annotationGroup);
     this.uiLayer.add(this.transformer);
     this.backdropLayer.add(this.backdrop);
     this.stage.add(this.backdropLayer, this.baseLayer, this.dimLayer, this.annotationLayer, this.uiLayer);
@@ -311,19 +314,15 @@ export class AnnotationCanvas {
     this.redactGroup.destroyChildren();
     this.solidGroup.destroyChildren();
     this.highlightGroup.destroyChildren();
-    this.annotationLayer.destroyChildren();
+    this.magnifierGroup.destroyChildren();
+    this.annotationGroup.destroyChildren();
     this.spotlights = [];
     this.updateBase(annotations.filter((a): a is Redaction => a.kind === "redact"));
     const blur = annotations.some((a) => a.kind === "magnifier" && a.blurOutside);
     if (blur) this.blurNode.image(this.blurredBase());
     this.blurNode.visible(blur);
 
-    // Lenses at the bottom so that markers and arrows stay visible on top.
-    const ordered = [
-      ...annotations.filter((a) => a.kind === "magnifier"),
-      ...annotations.filter((a) => a.kind !== "magnifier"),
-    ];
-    for (const a of ordered) {
+    for (const a of annotations) {
       if (a.id === hiddenId || a.kind === "crop" || a.kind === "orient") continue;
       const node = this.createNode(a);
       node.draggable(true);
@@ -334,7 +333,8 @@ export class AnnotationCanvas {
       node.on("dragend", () => this.callbacks.onTranslate(a.id, node.x() - origin.x, node.y() - origin.y));
       // Areas don't catch clicks of other tools, so one can draw over them.
       if (AREA_KINDS.includes(a.kind)) node.listening(this.tool === "select" || this.tool === a.kind);
-      let target: Konva.Container = this.annotationLayer;
+      let target = this.annotationGroup;
+      if (a.kind === "magnifier") target = this.magnifierGroup;
       if (a.kind === "highlight") target = this.highlightGroup;
       if (a.kind === "redact") target = a.redactMode === "solid" ? this.solidGroup : this.redactGroup;
       target.add(node);
@@ -357,30 +357,22 @@ export class AnnotationCanvas {
     this.backdrop.setAttrs({ ...this.region, fillPatternScale: { x: 1 / this.scale, y: 1 / this.scale } });
   }
 
-  /** Image plus everything drawn, rounded outwards to whole pixels. */
+  /** Image plus annotations that can extend it, rounded outwards to whole pixels. */
   private contentBounds(): Rect {
     const full = this.fullImage();
     let left = full.x;
     let top = full.y;
     let right = full.x + full.width;
     let bottom = full.y + full.height;
-    const layers = [this.annotationLayer, this.redactGroup, this.solidGroup, this.highlightGroup];
-    for (const layer of layers) {
-      for (const node of layer.getChildren()) {
-        // Clipped content (a lens' zoomed image) doesn't count; the ring
-        // around it does.
-        const parts =
-          node instanceof Konva.Group && node.findOne(`.${CLIPPED}`)
-            ? node.getChildren().filter((child) => !child.hasName(CLIPPED))
-            : [node];
-        for (const part of parts) {
-          // Relative to the layer: image pixels, independent of the zoom.
-          const r = part.getClientRect({ relativeTo: layer as Konva.Container });
-          left = Math.min(left, r.x);
-          top = Math.min(top, r.y);
-          right = Math.max(right, r.x + r.width);
-          bottom = Math.max(bottom, r.y + r.height);
-        }
+    // Magnifiers are clipped to the image and cannot extend the output.
+    const groups = [this.annotationGroup, this.redactGroup, this.solidGroup, this.highlightGroup];
+    for (const group of groups) {
+      for (const node of group.getChildren()) {
+        const r = node.getClientRect({ relativeTo: group });
+        left = Math.min(left, r.x);
+        top = Math.min(top, r.y);
+        right = Math.max(right, r.x + r.width);
+        bottom = Math.max(bottom, r.y + r.height);
       }
     }
     const x = Math.floor(left);
@@ -413,9 +405,9 @@ export class AnnotationCanvas {
 
   /** Drawn area of an annotation, in image pixels (null if not drawn). */
   boundsOf(id: string): Rect | null {
-    for (const layer of [this.annotationLayer, this.redactGroup, this.solidGroup, this.highlightGroup]) {
+    for (const layer of [this.annotationGroup, this.magnifierGroup, this.redactGroup, this.solidGroup, this.highlightGroup]) {
       const node = layer.getChildren().find((n) => n.id() === id);
-      if (node) return node.getClientRect({ relativeTo: layer as Konva.Container });
+      if (node) return node.getClientRect({ relativeTo: layer });
     }
     return null;
   }
@@ -778,9 +770,6 @@ export class AnnotationCanvas {
     const ring = strokeWidth(m.size, this.pixelRatio);
 
     const lens = new Konva.Group({
-      // Marked, so contentBounds() can skip it: Konva's getClientRect()
-      // ignores the clip and would report the whole zoomed image.
-      name: CLIPPED,
       clipFunc: (ctx) => ctx.arc(0, 0, m.radius, 0, Math.PI * 2, false),
     });
     // Zoom into the redacted image so a lens can't reveal hidden content.
