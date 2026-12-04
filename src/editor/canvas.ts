@@ -51,6 +51,10 @@ const CROP_MARGIN = 14;
 const MIN_CROP = 8;
 /** Hit tolerance around thin strokes, in screen pixels. */
 const HIT_TOLERANCE = 14;
+/** Effects whose shape is hard to see while dragging get an outline. */
+type ContourAnnotation = Spotlight | Redaction | Magnifier;
+const CONTOUR_KINDS: readonly Annotation["kind"][] = ["spotlight", "redact", "magnifier"];
+const hasContour = (a: Annotation): a is ContourAnnotation => CONTOUR_KINDS.includes(a.kind);
 
 export interface Point {
   x: number;
@@ -131,6 +135,8 @@ export class AnnotationCanvas {
   /** Image with all redactions applied; source for lenses and blur. */
   private base: { key: string; image: Picture } | null = null;
   private drawing: { start: Point; preview: Konva.Group; draft: Annotation | null } | null = null;
+  /** Outline of the effect being drawn, moved or resized (UI layer only). */
+  private contour: Konva.Group | null = null;
   /** Set after a drag-draw so the trailing click doesn't also act. */
   private suppressClick = false;
   private scale = 1;
@@ -307,6 +313,7 @@ export class AnnotationCanvas {
   }
 
   render(annotations: readonly Annotation[], selectedId: string | null, hiddenId?: string): void {
+    this.hideContour();
     this.transformer.nodes([]);
     this.uiLayer.find(".handle").forEach((n) => n.destroy());
     // Nodes are recreated, so a pending mouseleave would never fire.
@@ -338,6 +345,11 @@ export class AnnotationCanvas {
       if (a.kind === "highlight") target = this.highlightGroup;
       if (a.kind === "redact") target = a.redactMode === "solid" ? this.solidGroup : this.redactGroup;
       target.add(node);
+      if (hasContour(a)) {
+        node.on("dragstart transformstart", () => this.showContour(a, node));
+        node.on("dragmove transform", () => this.contour?.setAttrs(contourPlacement(node)));
+        node.on("dragend transformend", () => this.hideContour());
+      }
       if (a.kind === "spotlight") {
         this.spotlights.push({ node, spot: a });
         node.on("dragmove transform", () => this.dimLayer.batchDraw());
@@ -1145,6 +1157,41 @@ export class AnnotationCanvas {
     );
   }
 
+  // ----------------------------------------------------------- contour ---
+
+  /**
+   * Outlines the actual shape of an effect (spotlight, redaction, lens)
+   * while it is drawn, moved or resized. A dark band under a light line
+   * stays visible on light and dark images; the stroke width doesn't
+   * scale, so it looks the same at every zoom. Lives in the UI layer, so
+   * exports and thumbnails never contain it.
+   */
+  private showContour(a: ContourAnnotation, node?: Konva.Group): void {
+    this.hideContour();
+    const group = new Konva.Group({ listening: false, name: "contour" });
+    for (const [stroke, strokeWidth] of [["rgba(0, 0, 0, 0.6)", 4], ["#ffffff", 2]] as const) {
+      const style = { stroke, strokeWidth, strokeScaleEnabled: false, listening: false };
+      if (a.kind === "magnifier") {
+        group.add(new Konva.Circle({ radius: a.radius, ...style }));
+      } else if (a.kind === "spotlight") {
+        group.add(outlineShape(a.shape, a.width, a.height, style));
+      } else {
+        const r = a.redactMode === "solid" ? solidBounds(a) : a;
+        group.add(new Konva.Rect({ x: r.x - a.x, y: r.y - a.y, width: r.width, height: r.height, ...style }));
+      }
+    }
+    group.setAttrs(node ? contourPlacement(node) : { x: a.x, y: a.y });
+    this.uiLayer.add(group);
+    // Beneath the selection frame and its handles.
+    group.moveToBottom();
+    this.contour = group;
+  }
+
+  private hideContour(): void {
+    this.contour?.destroy();
+    this.contour = null;
+  }
+
   // ---------------------------------------------------- drag-to-create ---
 
   private startDrawing(target: Konva.Node): void {
@@ -1174,6 +1221,10 @@ export class AnnotationCanvas {
       let layer = draft.kind === "highlight" ? this.highlightGroup : this.uiLayer;
       if (draft.kind === "redact" && draft.redactMode !== "solid") layer = this.redactPreview;
       if (preview.getParent() !== layer) preview.moveTo(layer);
+      if (hasContour(draft)) this.showContour(draft);
+      else this.hideContour();
+    } else {
+      this.hideContour();
     }
   }
 
@@ -1182,6 +1233,7 @@ export class AnnotationCanvas {
     const { preview, draft } = this.drawing;
     this.drawing = null;
     preview.destroy();
+    this.hideContour();
     if (draft) {
       this.suppressClick = true;
       this.callbacks.onDraw(draft);
@@ -1315,6 +1367,11 @@ function outlineShape(
   return shape === "ellipse"
     ? new Konva.Ellipse({ x: width / 2, y: height / 2, radiusX: width / 2, radiusY: height / 2, ...common })
     : new Konva.Rect({ width, height, cornerRadius, lineJoin: "round", ...common });
+}
+
+/** Position and live scale of a node being moved or resized. */
+function contourPlacement(node: Konva.Group): Konva.NodeConfig {
+  return { x: node.x(), y: node.y(), scaleX: node.scaleX(), scaleY: node.scaleY() };
 }
 
 function roundRect(r: Rect): Rect {

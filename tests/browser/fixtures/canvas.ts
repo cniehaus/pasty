@@ -1,6 +1,9 @@
 import { AnnotationCanvas, type CanvasCallbacks } from "../../../src/editor/canvas";
 import { fitMagnifiers, type Annotation, type Magnifier } from "../../../src/editor/model";
 
+export { default as Konva } from "konva";
+export { spanRect } from "../../../src/editor/model";
+
 const callbacks: CanvasCallbacks = {
   onBackgroundClick() {},
   onSelect() {},
@@ -17,12 +20,12 @@ export const lens: Magnifier = {
   size: "xl", color: "#212121", zoom: 2, blurOutside: false,
 };
 
-export function createEditor(secretColor = "#d52234") {
+export function createEditor(secretColor = "#d52234", background = "#d5c7e1") {
   const picture = document.createElement("canvas");
   picture.width = area.width;
   picture.height = area.height;
   const ctx = picture.getContext("2d")!;
-  ctx.fillStyle = "#d5c7e1";
+  ctx.fillStyle = background;
   ctx.fillRect(0, 0, area.width, area.height);
   ctx.fillStyle = secretColor;
   ctx.fillRect(secret.x, secret.y, secret.width, secret.height);

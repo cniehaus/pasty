@@ -136,3 +136,91 @@ test("view stays fitted while concurrent PNGs encode and after an encoding failu
   expect(result.failed).toBe(true);
   expect(result.sizes).toEqual([[200, 100], [100, 50]]);
 });
+
+for (const background of ["#fafafa", "#111111"]) {
+  for (const kind of ["spotlight", "redact"] as const) {
+    for (const reverse of [false, true]) {
+      test(`dragging a ${kind} shows an outline on ${background} (${reverse ? "up-left" : "down-right"}), never exported`, async ({ page }) => {
+        await page.evaluate(async ({ fixtureUrl, background, kind }) => {
+          const { createEditor, decode, spanRect } = await import(fixtureUrl) as typeof import("./fixtures/canvas");
+          const editor = createEditor("#d52234", background);
+          editor.tool = kind;
+          editor.draftFactory = (s, e) =>
+            kind === "spotlight"
+              ? { kind, id: "draft", ...spanRect(s, e), color: "#212121", size: "m", shape: "ellipse" }
+              : { kind, id: "draft", ...spanRect(s, e), color: "#212121", size: "m", redactMode: "pixelate" };
+          editor.render([], null);
+          const w = window as unknown as Record<string, unknown>;
+          w.editor = editor;
+          w.cleanPng = Array.from((await decode(await editor.exportPng())).data);
+        }, { fixtureUrl, background, kind });
+
+        const stage = (await page.locator("#canvas .konvajs-content").boundingBox())!;
+        const scale = await page.evaluate(() => (window as unknown as { editor: { viewScale: number } }).editor.viewScale);
+        const at = (x: number, y: number) => [stage.x + x * scale, stage.y + y * scale] as const;
+        const [from, to] = reverse ? [at(150, 80), at(40, 20)] : [at(40, 20), at(150, 80)];
+
+        const contour = () =>
+          page.evaluate(async (fixtureUrl) => {
+            const { Konva } = await import(fixtureUrl) as typeof import("./fixtures/canvas");
+            const node = Konva.stages.at(-1)!.findOne(".contour");
+            if (!node) return null;
+            const layer = node.getLayer()!;
+            return {
+              rect: node.getClientRect({ relativeTo: node.getStage()!, skipStroke: true }),
+              inUi: layer.getChildren().some((c) => c.getClassName() === "Transformer"),
+            };
+          }, fixtureUrl);
+
+        await page.mouse.move(...from);
+        await page.mouse.down();
+        await page.mouse.move(...to, { steps: 5 });
+        const shown = (await contour())!;
+        expect(shown).not.toBeNull();
+        expect(shown.inUi).toBe(true);
+        for (const [actual, expected] of [
+          [shown.rect.x, 40], [shown.rect.y, 20], [shown.rect.width, 110], [shown.rect.height, 60],
+        ]) expect(Math.abs(actual - expected)).toBeLessThan(2);
+
+        // An export in the middle of the drag contains the effect only, no outline.
+        const same = await page.evaluate(async (fixtureUrl) => {
+          const { decode } = await import(fixtureUrl) as typeof import("./fixtures/canvas");
+          const w = window as unknown as { editor: { exportPng(): Promise<Blob> }; cleanPng: number[] };
+          const now = await decode(await w.editor.exportPng());
+          return now.data.every((byte, i) => byte === w.cleanPng[i]);
+        }, fixtureUrl);
+        expect(same).toBe(true);
+
+        await page.mouse.up();
+        expect(await contour()).toBeNull();
+      });
+    }
+  }
+}
+
+test("moving a magnifier outlines the lens circle until it is dropped", async ({ page }) => {
+  await page.evaluate(async (fixtureUrl) => {
+    const { createEditor, lens } = await import(fixtureUrl) as typeof import("./fixtures/canvas");
+    const editor = createEditor();
+    editor.render([lens], lens.id);
+    (window as unknown as Record<string, unknown>).editor = editor;
+  }, fixtureUrl);
+  const stage = (await page.locator("#canvas .konvajs-content").boundingBox())!;
+  const scale = await page.evaluate(() => (window as unknown as { editor: { viewScale: number } }).editor.viewScale);
+  const contour = () =>
+    page.evaluate(async (fixtureUrl) => {
+      const { Konva } = await import(fixtureUrl) as typeof import("./fixtures/canvas");
+      const node = Konva.stages.at(-1)!.findOne(".contour");
+      return node ? node.getClientRect({ relativeTo: node.getStage()!, skipStroke: true }) : null;
+    }, fixtureUrl);
+
+  await page.mouse.move(stage.x + 80 * scale, stage.y + 50 * scale);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + 100 * scale, stage.y + 50 * scale, { steps: 5 });
+  const rect = (await contour())!;
+  expect(rect).not.toBeNull();
+  expect(Math.abs(rect.x + rect.width / 2 - 100)).toBeLessThan(2);
+  expect(Math.abs(rect.width - 2 * 25)).toBeLessThan(2);
+  await page.mouse.up();
+  expect(await contour()).toBeNull();
+});
