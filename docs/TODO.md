@@ -15,9 +15,9 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 - [x] **Zwischenablage beim Einfügen:** Die frühere Zwischenablage nur bei
       unverändertem Stand wiederherstellen. Unter Windows Zielfenster und
       simulierte Tastendrücke prüfen.
-- [ ] **Überlappende Kürzel:** Prüfen, ob ein Trennzeichen ein längeres gültiges
+- [x] **Überlappende Kürzel:** Prüfen, ob ein Trennzeichen ein längeres gültiges
       Kürzel fortsetzt, bevor Pasta das kürzere ersetzt.
-- [ ] **PNG-Export:** Die sichtbare Zeichenfläche vor der asynchronen PNG-Kodierung
+- [x] **PNG-Export:** Die sichtbare Zeichenfläche vor der asynchronen PNG-Kodierung
       auf Ansichtsgröße zurücksetzen ([#17](https://github.com/cniehaus/pasty/issues/17)).
 - [x] **Lupe am Bildrand:** Ring und Schatten werden am Bildrand abgeschnitten
       ([#15](https://github.com/cniehaus/pasty/issues/15)).
@@ -103,6 +103,10 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 
 ## Tests und Verteilung
 
+- [x] Browser-Tests in Chromium und WebKit für PNG-Export, Schwärzung,
+      Lupe, Miniaturleiste und asynchrones Speichern von Bausteinordnern.
+- [x] Rust-Regressionen für Fokuswechsel und Zwischenablage-Versionen beim
+      Einfügen, YAML-Import und Speichern, Aufbewahrung und Kürzelerkennung.
 - [ ] Rückmeldung vom Mac-Tester (Aufnahme ab 0.1.3)
 - [ ] Windows-Tester: Kürzel beim Tippen (AltGr-@, `;e^`), Suchfenster, Einfügen, freie Tastenkürzel
 - [ ] Windows-Praxistest für Einfügen bei Fokuswechsel, abgelehnte Tastendrücke

@@ -423,4 +423,38 @@ matches:
         assert_eq!(again[0].trigger, ":Alpha:");
         assert_eq!(again[0].aliases, vec![":A:".to_string()]);
     }
+
+    #[test]
+    fn editing_an_import_preserves_aliases_and_unhandled_yaml_keys() {
+        let yaml = r#"
+global_vars:
+  - name: org
+    type: echo
+    params: { echo: Schule }
+matches:
+  - triggers: [":old", ":alias"]
+    form: "Hallo [[Name]]"
+    form_fields:
+      Name: { default: Team }
+    propagate_case: true
+    word: true
+    custom:
+      label: "bleibt erhalten"
+"#;
+        let (mut snippets, top_level) = parse(yaml, "Mails").unwrap();
+        let fields = snippets[0].form_fields.clone();
+        let original_extra = snippets[0].extra.clone();
+        snippets[0].trigger = ":new".into();
+        snippets[0].text = "Guten Tag [[Name]]".into();
+        let written = write(&snippets, &top_level).unwrap();
+        let (reloaded, preserved_top_level) = parse(&written, "Mails").unwrap();
+        assert_eq!(preserved_top_level, top_level);
+        assert_eq!(reloaded[0].text, "Guten Tag [[Name]]");
+        assert_eq!(reloaded[0].form_fields, fields);
+        assert_eq!(reloaded[0].trigger, ":new");
+        assert_eq!(reloaded[0].aliases, [":alias"]);
+        let mut expected = original_extra;
+        expected.insert("triggers".into(), json!([":new", ":alias"]));
+        assert_eq!(reloaded[0].extra, expected);
+    }
 }

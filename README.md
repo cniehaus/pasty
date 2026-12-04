@@ -54,6 +54,25 @@ npm run release 0.1.5 -- --dry-run          # nur anzeigen
 Pasta erscheint als Icon in der Menüleiste (macOS) bzw. im Infobereich
 (Windows). Aufnahme per **⌘⇧2** bzw. **Strg+Umschalt+2**.
 
+### Tests
+
+Nach `npm ci` können die Browser für die automatisierten Tests installiert werden.
+
+```sh
+npx playwright install chromium webkit
+npm run test:browser
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+```
+
+Die Browser-Tests prüfen die Oberfläche und PNG-Exporte in Chromium und
+WebKit. Aufrufe an den nativen Kern werden bei Oberflächentests simuliert.
+Rust-Tests prüfen unter anderem Kürzel, Zwischenablage-Logik und echte
+Dateizugriffe in temporären Ordnern. GitHub Actions führt beide Suiten aus.
+Auf macOS lassen sich die Tests mit isolierten Pasteboards zusätzlich über
+`cargo test --manifest-path src-tauri/Cargo.toml paste::clipboard -- --ignored`
+ausführen. Native Aufnahme- und Einfügevorgänge stehen in der
+[Abnahmeliste](docs/TODO.md#tests-und-verteilung).
+
 Projektstruktur:
 
 | Pfad | Inhalt |

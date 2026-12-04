@@ -108,7 +108,10 @@ impl Matcher {
             }
             Key::Backspace => {
                 self.buffer.pop();
-                self.pending = None;
+                self.pending = self
+                    .match_at_end()
+                    .filter(|spec| self.waits_for_separator(spec))
+                    .map(|spec| spec.trigger.clone());
                 None
             }
             Key::Text(text) => {
@@ -134,6 +137,11 @@ impl Matcher {
         if let Some(trigger) = self.pending.take()
             && is_separator(c)
             && self.buffer.ends_with(&trigger)
+            && !self.triggers.iter().any(|t| {
+                t.trigger
+                    .strip_prefix(&trigger)
+                    .is_some_and(|suffix| suffix.starts_with(c))
+            })
         {
             self.buffer.clear();
             return Some(Hit {
@@ -146,28 +154,32 @@ impl Matcher {
             let cut = self.buffer.char_indices().nth(1).map_or(0, |(i, _)| i);
             self.buffer.drain(..cut);
         }
-        let spec = self
-            .triggers
-            .iter()
-            .find(|t| {
-                self.buffer.ends_with(t.trigger.as_str())
-                    && (!t.left_word || self.starts_word(&t.trigger))
-            })?
-            .clone();
-        let longer = self
-            .triggers
-            .iter()
-            .any(|t| t.trigger.len() > spec.trigger.len() && t.trigger.starts_with(&spec.trigger));
-        if longer || spec.right_word {
-            self.pending = Some(spec.trigger);
+        let spec = self.match_at_end()?;
+        let trigger = spec.trigger.clone();
+        if self.waits_for_separator(spec) {
+            self.pending = Some(trigger);
             None
         } else {
             self.buffer.clear();
             Some(Hit {
-                trigger: spec.trigger,
+                trigger,
                 separator: None,
             })
         }
+    }
+
+    fn match_at_end(&self) -> Option<&TriggerSpec> {
+        self.triggers.iter().find(|t| {
+            self.buffer.ends_with(t.trigger.as_str())
+                && (!t.left_word || self.starts_word(&t.trigger))
+        })
+    }
+
+    fn waits_for_separator(&self, spec: &TriggerSpec) -> bool {
+        spec.right_word
+            || self.triggers.iter().any(|t| {
+                t.trigger.len() > spec.trigger.len() && t.trigger.starts_with(&spec.trigger)
+            })
     }
 }
 
@@ -770,6 +782,41 @@ mod tests {
                 separator: None
             })
         );
+    }
+
+    #[test]
+    fn punctuation_can_continue_a_longer_trigger() {
+        for (input, trigger, separator) in [
+            ("ab-c", "ab-c", None),
+            ("ab.", "ab", Some(".")),
+            ("ab ", "ab", Some(" ")),
+            ("ab:c", "ab:c", None),
+        ] {
+            let mut m = matcher(&["ab", "ab-c", "ab:c"]);
+            assert_eq!(
+                typed(&mut m, input),
+                Some(Hit {
+                    trigger: trigger.into(),
+                    separator: separator.map(str::to_string),
+                }),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn backspace_restores_a_pending_word_or_prefix() {
+        for mut m in [matcher(&["ab", "abc"]), word_matcher("ab", true, true)] {
+            assert_eq!(typed(&mut m, "abx"), None);
+            assert_eq!(m.feed(Key::Backspace), None);
+            assert_eq!(
+                typed(&mut m, " "),
+                Some(Hit {
+                    trigger: "ab".into(),
+                    separator: Some(" ".into()),
+                })
+            );
+        }
     }
 
     #[test]

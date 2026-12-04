@@ -455,6 +455,52 @@ mod tests {
         assert!(!prune_index(&dir, &mut entries, 100, 1, false).unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn shortening_retention_reapplies_the_cutoff_without_any_new_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let mut entries: Vec<_> = [(1, 200, false), (2, 150, false), (3, 10, true)]
+            .into_iter()
+            .map(|(id, time, pinned)| Entry {
+                id,
+                time,
+                pinned,
+                ..new_entry(Kind::Image, String::new())
+            })
+            .collect();
+        write_index(path, &entries).unwrap();
+        for id in 1..=3 {
+            fs::write(path.join(image_file(id)), b"image").unwrap();
+        }
+
+        assert!(!prune_index(path, &mut entries, 150, 200, false).unwrap());
+        assert!(prune_index(path, &mut entries, 151, 200, false).unwrap());
+        assert_eq!(entries.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 3]);
+        assert!(path.join(image_file(1)).exists());
+        assert!(!path.join(image_file(2)).exists());
+        assert!(path.join(image_file(3)).exists());
+    }
+
+    #[test]
+    fn failed_image_removal_leaves_an_entry_for_the_next_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let mut entries = vec![Entry {
+            id: 1,
+            time: 0,
+            ..new_entry(Kind::Image, String::new())
+        }];
+        write_index(path, &entries).unwrap();
+        let image = path.join(image_file(1));
+        fs::create_dir(&image).unwrap();
+        assert!(!prune_index(path, &mut entries, 1, 200, false).unwrap());
+        assert_eq!(entries.len(), 1);
+        fs::remove_dir(&image).unwrap();
+        assert!(prune_index(path, &mut entries, 1, 200, false).unwrap());
+        assert!(entries.is_empty());
+        assert_eq!(fs::read_to_string(path.join(INDEX_FILE)).unwrap(), "[]");
+    }
 }
 
 // ---------------------------------------------------------------- macOS ---

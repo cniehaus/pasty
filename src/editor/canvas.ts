@@ -380,9 +380,16 @@ export class AnnotationCanvas {
     return { x, y, width: Math.ceil(right) - x, height: Math.ceil(bottom) - y };
   }
 
-  /** Renders the annotated image at full resolution. */
-  /** The result as PNG; `scale` < 1 makes it smaller (e.g. for mails). */
+  /** Exports at full resolution unless `scale` < 1. */
   async exportPng(scale = 1): Promise<Blob> {
+    const canvas = downscale(this.snapshot(), scale);
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("export failed"))), "image/png"),
+    );
+  }
+
+  /** Capture the pixels and restore the editor before PNG encoding starts. */
+  private snapshot(): HTMLCanvasElement {
     const r = this.region;
     this.uiLayer.visible(false);
     this.redactPreview.visible(false);
@@ -391,10 +398,7 @@ export class AnnotationCanvas {
     this.stage.size({ width: r.width, height: r.height });
     this.stage.position({ x: -r.x, y: -r.y });
     try {
-      const canvas = downscale(this.stage.toCanvas({ pixelRatio: 1 }), scale);
-      return await new Promise((resolve, reject) =>
-        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("export failed"))), "image/png"),
-      );
+      return this.stage.toCanvas({ pixelRatio: 1 });
     } finally {
       this.applyFit();
       this.uiLayer.visible(true);

@@ -247,9 +247,20 @@ struct FolderWrite<'a> {
     file_name: String,
     contents: String,
     temp: tempfile::NamedTempFile,
+    removes_snippets: bool,
 }
 
 fn save_folders(dir: &Path, library: &Library, deleted: &[Folder]) -> Result<SavedLibrary, String> {
+    let writes = stage_folders(dir, library)?;
+    for folder in deleted {
+        if let Some(source) = &folder.source {
+            check_source(dir, source)?;
+        }
+    }
+    Ok(apply_folder_changes(dir, writes, deleted))
+}
+
+fn stage_folders<'a>(dir: &Path, library: &'a Library) -> Result<Vec<FolderWrite<'a>>, String> {
     let mut reserved: HashSet<String> = fs::read_dir(dir)
         .map_err(|e| e.to_string())?
         .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().to_lowercase()))
@@ -267,19 +278,20 @@ fn save_folders(dir: &Path, library: &Library, deleted: &[Folder]) -> Result<Sav
             .cloned()
             .collect();
         let contents = espanso::write(&snippets, &folder.extra)?;
-        let name = if let Some(source) = &folder.source {
+        let (name, removes_snippets) = if let Some(source) = &folder.source {
             let (old_snippets, extra) = espanso::parse(&source.contents, &folder.id)?;
             if source.name == folder.name && espanso::write(&old_snippets, &extra)? == contents {
                 continue;
             }
             check_source(dir, source)?;
-            if source.name == folder.name {
+            let name = if source.name == folder.name {
                 source.file_name.clone()
             } else {
                 reserve_name(&folder.name, &mut reserved)
-            }
+            };
+            (name, snippets.len() < old_snippets.len())
         } else {
-            reserve_name(&folder.name, &mut reserved)
+            (reserve_name(&folder.name, &mut reserved), false)
         };
         let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
         temp.write_all(contents.as_bytes())
@@ -289,14 +301,20 @@ fn save_folders(dir: &Path, library: &Library, deleted: &[Folder]) -> Result<Sav
             file_name: name,
             contents,
             temp,
+            removes_snippets,
         });
     }
-    for folder in deleted {
-        if let Some(source) = &folder.source {
-            check_source(dir, source)?;
-        }
-    }
+    // Saving a move publishes the destination before removing the snippet
+    // from its old folder. That way a failed destination save keeps the source.
+    writes.sort_by_key(|write| write.removes_snippets);
+    Ok(writes)
+}
 
+fn apply_folder_changes(
+    dir: &Path,
+    writes: Vec<FolderWrite<'_>>,
+    deleted: &[Folder],
+) -> SavedLibrary {
     let mut result = SavedLibrary::default();
     for write in writes {
         let id = write.folder.id.clone();
@@ -304,7 +322,7 @@ fn save_folders(dir: &Path, library: &Library, deleted: &[Folder]) -> Result<Sav
             Ok(source) => result.saved.push((id, source)),
             Err(e) => {
                 result.error = Some(e);
-                return Ok(result);
+                return result;
             }
         }
     }
@@ -313,11 +331,11 @@ fn save_folders(dir: &Path, library: &Library, deleted: &[Folder]) -> Result<Sav
             && let Err(e) = remove_source(dir, source)
         {
             result.error = Some(e);
-            return Ok(result);
+            return result;
         }
         result.deleted.push(folder.id.clone());
     }
-    Ok(result)
+    result
 }
 
 fn reserve_name(name: &str, reserved: &mut HashSet<String>) -> String {
@@ -336,6 +354,7 @@ fn publish_folder(dir: &Path, write: FolderWrite<'_>) -> Result<FolderSource, St
         file_name,
         contents,
         temp,
+        ..
     } = write;
     let destination = dir.join(&file_name);
     if let Some(source) = &folder.source {
@@ -797,6 +816,57 @@ mod tests {
             snippets,
             settings: Settings::default(),
         }
+    }
+
+    #[test]
+    fn a_failed_destination_save_keeps_a_moved_snippet_in_its_source_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let original = "matches:\n- trigger: ':hello'\n  replace: Hallo\n";
+        fs::write(path.join("A.yml"), original).unwrap();
+        fs::write(path.join("Z.yml"), "matches: []\n").unwrap();
+        let mut library = library_at(path);
+        library.snippets[0].folder = "Z.yml".into();
+
+        let writes = stage_folders(path, &library).unwrap();
+        let external = "# changed after staging\nmatches: []\n";
+        fs::write(path.join("Z.yml"), external).unwrap();
+        let result = apply_folder_changes(path, writes, &[]);
+        assert!(result.error.is_some());
+        assert!(result.saved.is_empty());
+        assert_eq!(fs::read_to_string(path.join("A.yml")).unwrap(), original);
+        assert_eq!(fs::read_to_string(path.join("Z.yml")).unwrap(), external);
+    }
+
+    #[test]
+    fn retry_after_partial_publication_keeps_the_successful_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        fs::write(path.join("Alt.yml"), "matches: []\n").unwrap();
+        let mut library = library_at(path);
+        library.folders[0].name = "Neu".into();
+        library.folders.push(Folder {
+            id: "created".into(),
+            name: "Ziel".into(),
+            extra: Map::new(),
+            source: None,
+        });
+
+        let writes = stage_folders(path, &library).unwrap();
+        let external = "# appeared after staging\nmatches: []\n";
+        fs::write(path.join("Ziel.yml"), external).unwrap();
+        let mut result = apply_folder_changes(path, writes, &[]);
+        assert!(result.error.is_some());
+        assert_eq!(result.saved.len(), 1);
+        library.folders[0].source = Some(result.saved.remove(0).1);
+
+        let result = save_folders(path, &library, &[]).unwrap();
+        assert!(result.error.is_none());
+        assert_eq!(result.saved.len(), 1);
+        assert_eq!(result.saved[0].1.file_name, "Ziel 2.yml");
+        assert!(!path.join("Alt.yml").exists());
+        assert!(path.join("Neu.yml").exists());
+        assert_eq!(fs::read_to_string(path.join("Ziel.yml")).unwrap(), external);
     }
 
     #[test]

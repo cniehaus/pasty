@@ -60,55 +60,142 @@ fn paste(
     restore: bool,
     back: usize,
 ) -> Result<Outcome, String> {
-    let _operation = PASTE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let original = clipboard::revision();
-    let target = ready_target(target);
-    if clipboard::revision() != original {
+    paste_with(
+        &mut NativePaste,
+        &PASTE_LOCK,
+        content,
+        target,
+        restore,
+        back,
+    )
+}
+
+/// Native operations sit behind this boundary so timing and focus changes
+/// can be tested without borrowing the user's clipboard or sending keys.
+trait PasteBackend {
+    type Target: Copy;
+    type Temporary;
+
+    fn revision(&self) -> isize;
+    fn ready_target(&mut self, target: Option<Self::Target>) -> Result<Self::Target, Fallback>;
+    fn put_temporary(
+        &mut self,
+        text: &str,
+        expected: isize,
+    ) -> Result<Option<(isize, Self::Temporary)>, String>;
+    fn put_on_clipboard(&mut self, content: Content) -> Result<(), String>;
+    fn is_frontmost(&self, target: Self::Target) -> bool;
+    fn send_paste(&mut self, target: Self::Target) -> bool;
+    fn send_left(&mut self, target: Self::Target, count: usize) -> bool;
+    fn wait(&mut self, duration: Duration);
+    fn restore(&mut self, temporary: Self::Temporary) -> Result<(), String>;
+}
+
+fn paste_with<B: PasteBackend>(
+    backend: &mut B,
+    lock: &Mutex<()>,
+    content: Content,
+    target: Option<B::Target>,
+    restore: bool,
+    back: usize,
+) -> Result<Outcome, String> {
+    let _operation = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let original = backend.revision();
+    let target = backend.ready_target(target);
+    if backend.revision() != original {
         return Ok(Outcome::ClipboardChanged);
     }
-    let temporary = match (&content, &target) {
+    let (revision, temporary) = match (&content, &target) {
         (Content::Text(text), Ok(_)) if restore => {
-            let Some(temporary) = clipboard::Temporary::put(text, original)? else {
+            let Some((revision, temporary)) = backend.put_temporary(text, original)? else {
                 return Ok(Outcome::ClipboardChanged);
             };
-            Some(temporary)
+            (revision, Some(temporary))
         }
         _ => {
-            put_on_clipboard(content)?;
-            None
+            backend.put_on_clipboard(content)?;
+            (backend.revision(), None)
         }
     };
-    let revision = temporary
-        .as_ref()
-        .map_or_else(clipboard::revision, |t| t.revision);
     let target = match target {
         Ok(target) => target,
         Err(reason) => return Ok(Outcome::OnClipboard(reason)),
     };
 
-    if clipboard::revision() != revision {
+    if backend.revision() != revision {
         return Ok(Outcome::ClipboardChanged);
     }
-    if !platform::is_frontmost(target) {
+    if !backend.is_frontmost(target) {
         return Ok(Outcome::OnClipboard(Fallback::Focus));
     }
-    if !platform::send_paste(target) {
+    if !backend.send_paste(target) {
         return Ok(Outcome::OnClipboard(Fallback::InputRejected));
     }
     if back > 0 {
-        thread::sleep(CURSOR_DELAY);
-        if platform::is_frontmost(target) && clipboard::revision() == revision {
-            let _ = platform::send_left(target, back);
+        backend.wait(CURSOR_DELAY);
+        if backend.is_frontmost(target) && backend.revision() == revision {
+            let _ = backend.send_left(target, back);
         }
     }
 
     if let Some(temporary) = temporary {
-        thread::sleep(RESTORE_DELAY);
-        if let Err(e) = temporary.restore() {
+        backend.wait(RESTORE_DELAY);
+        // The native restore checks again at the actual write boundary.
+        if backend.revision() == revision
+            && let Err(e) = backend.restore(temporary)
+        {
             log::warn!("clipboard not restored: {e}");
         }
     }
     Ok(Outcome::Pasted)
+}
+
+struct NativePaste;
+
+impl PasteBackend for NativePaste {
+    type Target = Target;
+    type Temporary = clipboard::Temporary;
+
+    fn revision(&self) -> isize {
+        clipboard::revision()
+    }
+
+    fn ready_target(&mut self, target: Option<Target>) -> Result<Target, Fallback> {
+        ready_target(target)
+    }
+
+    fn put_temporary(
+        &mut self,
+        text: &str,
+        expected: isize,
+    ) -> Result<Option<(isize, Self::Temporary)>, String> {
+        Ok(clipboard::Temporary::put(text, expected)?
+            .map(|temporary| (temporary.revision, temporary)))
+    }
+
+    fn put_on_clipboard(&mut self, content: Content) -> Result<(), String> {
+        put_on_clipboard(content)
+    }
+
+    fn is_frontmost(&self, target: Target) -> bool {
+        platform::is_frontmost(target)
+    }
+
+    fn send_paste(&mut self, target: Target) -> bool {
+        platform::send_paste(target)
+    }
+
+    fn send_left(&mut self, target: Target, count: usize) -> bool {
+        platform::send_left(target, count)
+    }
+
+    fn wait(&mut self, duration: Duration) {
+        thread::sleep(duration);
+    }
+
+    fn restore(&mut self, temporary: Self::Temporary) -> Result<(), String> {
+        temporary.restore()
+    }
 }
 
 fn ready_target(target: Option<Target>) -> Result<Target, Fallback> {
@@ -171,6 +258,191 @@ pub fn delete_trigger(target: Target, count: usize) -> bool {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    struct MockPaste<'a> {
+        lock: &'a Mutex<()>,
+        text: String,
+        revision: isize,
+        frontmost: u8,
+        keys: Vec<(&'static str, u8)>,
+        deny_keys: bool,
+        switch_on_write: bool,
+        on_wait: fn(&mut Self, Duration),
+    }
+
+    impl<'a> MockPaste<'a> {
+        fn new(lock: &'a Mutex<()>) -> Self {
+            Self {
+                lock,
+                text: "original".into(),
+                revision: 1,
+                frontmost: 1,
+                keys: Vec::new(),
+                deny_keys: false,
+                switch_on_write: false,
+                on_wait: |_, _| {},
+            }
+        }
+
+        fn copy(&mut self, text: &str) {
+            self.text = text.into();
+            self.revision += 1;
+        }
+
+        fn insert(&mut self, text: &str, back: usize) -> Outcome {
+            paste_with(
+                self,
+                self.lock,
+                Content::Text(text.into()),
+                Some(1),
+                true,
+                back,
+            )
+            .unwrap()
+        }
+    }
+
+    impl PasteBackend for MockPaste<'_> {
+        type Target = u8;
+        type Temporary = String;
+
+        fn revision(&self) -> isize {
+            self.revision
+        }
+        fn ready_target(&mut self, target: Option<u8>) -> Result<u8, Fallback> {
+            target
+                .filter(|&target| self.is_frontmost(target))
+                .ok_or(Fallback::Focus)
+        }
+        fn put_temporary(
+            &mut self,
+            text: &str,
+            expected: isize,
+        ) -> Result<Option<(isize, String)>, String> {
+            assert_eq!(expected, self.revision);
+            let previous = self.text.clone();
+            self.copy(text);
+            if self.switch_on_write {
+                self.frontmost = 2;
+            }
+            Ok(Some((self.revision, previous)))
+        }
+        fn put_on_clipboard(&mut self, content: Content) -> Result<(), String> {
+            let Content::Text(text) = content else {
+                unreachable!()
+            };
+            self.copy(&text);
+            Ok(())
+        }
+        fn is_frontmost(&self, target: u8) -> bool {
+            self.frontmost == target
+        }
+        fn send_paste(&mut self, target: u8) -> bool {
+            if self.deny_keys {
+                return false;
+            }
+            self.keys.push(("paste", target));
+            true
+        }
+        fn send_left(&mut self, target: u8, count: usize) -> bool {
+            self.keys
+                .extend(std::iter::repeat_n(("left", target), count));
+            true
+        }
+        fn wait(&mut self, duration: Duration) {
+            assert!(
+                self.lock.try_lock().is_err(),
+                "another paste could enter during a delay"
+            );
+            (self.on_wait)(self, duration);
+        }
+        fn restore(&mut self, temporary: String) -> Result<(), String> {
+            self.copy(&temporary);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn restores_after_paste_and_keeps_operations_serialized_during_the_delay() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        assert!(matches!(backend.insert("one", 2), Outcome::Pasted));
+        assert_eq!(backend.text, "original");
+        assert!(matches!(backend.insert("two", 0), Outcome::Pasted));
+        assert_eq!(backend.text, "original");
+        assert_eq!(
+            backend.keys,
+            [("paste", 1), ("left", 1), ("left", 1), ("paste", 1)]
+        );
+    }
+
+    #[test]
+    fn protects_a_newer_clipboard_revision_even_when_text_is_identical() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.on_wait = |backend, duration| {
+            assert_eq!(duration, RESTORE_DELAY);
+            backend.copy("same text");
+        };
+        assert!(matches!(backend.insert("same text", 0), Outcome::Pasted));
+        assert_eq!(backend.text, "same text");
+        assert_eq!(backend.revision, 3);
+    }
+
+    #[test]
+    fn submits_no_keys_if_focus_changes_after_the_clipboard_write() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.switch_on_write = true;
+        assert!(matches!(
+            backend.insert("snippet", 0),
+            Outcome::OnClipboard(Fallback::Focus)
+        ));
+        assert!(backend.keys.is_empty());
+        assert_eq!(backend.text, "snippet");
+    }
+
+    #[test]
+    fn explicitly_pasting_a_history_entry_leaves_it_on_the_clipboard() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.on_wait = |_, _| unreachable!("history paste must not wait to restore");
+        let result = paste_with(
+            &mut backend,
+            &lock,
+            Content::Text("history entry".into()),
+            Some(1),
+            false,
+            0,
+        )
+        .unwrap();
+        assert!(matches!(result, Outcome::Pasted));
+        assert_eq!(backend.keys, [("paste", 1)]);
+        assert_eq!(backend.text, "history entry");
+    }
+
+    #[test]
+    fn does_not_move_the_cursor_in_a_different_window_or_after_rejected_input() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.on_wait = |backend, duration| {
+            if duration == CURSOR_DELAY {
+                backend.frontmost = 2;
+            }
+        };
+        assert!(matches!(backend.insert("snippet", 2), Outcome::Pasted));
+        assert_eq!(backend.keys, [("paste", 1)]);
+
+        backend.frontmost = 1;
+        backend.deny_keys = true;
+        backend.keys.clear();
+        assert!(matches!(
+            backend.insert("next", 2),
+            Outcome::OnClipboard(Fallback::InputRejected)
+        ));
+        assert!(backend.keys.is_empty());
+        assert_eq!(backend.text, "next");
+    }
 
     #[test]
     fn focus_transferred_only_from_pasta_to_the_confirmed_target() {

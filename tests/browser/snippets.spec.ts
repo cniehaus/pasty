@@ -1,0 +1,81 @@
+import { expect, test } from "@playwright/test";
+import type { Folder, Library } from "../../src/snippet-model";
+
+test("deleting an empty folder while a rename is saving uses the new filename", async ({ page }) => {
+  await page.addInitScript(() => {
+    const original: Folder = {
+      id: "Alt.yml",
+      name: "Alt",
+      extra: {},
+      source: { fileName: "Alt.yml", name: "Alt", contents: "matches: []" },
+    };
+    const changes: { library: Library; deleted: Folder[] }[] = [];
+    let finishRename: () => void;
+
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        async invoke(command: string, args: { library: Library; deleted: Folder[] }) {
+          switch (command) {
+            case "plugin:event|listen":
+              return 1;
+            case "get_library":
+              return {
+                folders: [{ id: "Behalten.yml", name: "Behalten", extra: {} }, original],
+                snippets: [],
+                settings: { sharedFolder: "" },
+              };
+            case "shared_snippets":
+              return { snippets: [], status: "", ok: true };
+            case "get_profile":
+              return [];
+            case "take_new_snippet":
+              return null;
+            case "save_library":
+              changes.push(structuredClone(args));
+              if (changes.length === 1) {
+                return new Promise((resolve) => {
+                  finishRename = () => resolve({
+                    saved: [[original.id, { fileName: "Neu.yml", name: "Neu", contents: "matches: []" }]],
+                    deleted: [], error: null,
+                  });
+                });
+              }
+              return { saved: [], deleted: args.deleted.map((folder) => folder.id), error: null };
+            default:
+              throw new Error(`Unexpected Tauri command: ${command}`);
+          }
+        },
+      },
+      snippetTest: { changes, finishRename: () => finishRename() },
+    });
+  });
+  const errors: Error[] = [];
+  page.on("pageerror", (e) => errors.push(e));
+  await page.goto("/snippets.html");
+
+  await page.getByRole("button", { name: "Alt 0", exact: true }).click();
+  await page.locator("#rename-folder").click();
+  const name = page.getByRole("textbox", { name: "Ordnername" });
+  await name.fill("Neu");
+  await name.press("Enter");
+  type SnippetTest = Window & {
+    snippetTest: {
+      changes: { library: Library; deleted: Folder[] }[];
+      finishRename(): void;
+    };
+  };
+  const writes = () => page.evaluate(() => (window as SnippetTest).snippetTest.changes);
+  await expect.poll(async () => (await writes()).length).toBe(1);
+
+  await page.locator("#delete-folder").click();
+  await expect(page.getByRole("button", { name: "Neu 0", exact: true })).toHaveCount(0);
+  await page.evaluate(() => (window as SnippetTest).snippetTest.finishRename());
+  await expect.poll(async () => (await writes()).length).toBe(2);
+
+  const [rename, remove] = await writes();
+  expect(rename.deleted).toEqual([]);
+  expect(remove.deleted.map((folder) => folder.source?.fileName)).toEqual(["Neu.yml"]);
+  expect(remove.library.folders.map((folder) => folder.id)).toEqual(["Behalten.yml"]);
+  expect(errors).toEqual([]);
+});

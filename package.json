@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "icons": "node scripts/render-icons.mjs && tauri icon assets/icon/app-icon.png",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "test:browser": "playwright test"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -17,6 +18,7 @@
     "konva": "^10.11.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@resvg/resvg-js": "^2.6.2",
     "@tauri-apps/cli": "^2",
     "emojibase-data": "^18.0.0",
