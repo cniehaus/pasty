@@ -208,9 +208,11 @@ test("thumbnails can be reordered by dragging and ticked ones are saved as a num
   await expect(page.locator('#thumbs [data-id="4"]')).toHaveAttribute("aria-selected", "true");
 
   const series = page.locator("#save-series");
+  const clear = page.getByRole("button", { name: "Auswahl leeren" });
   const thumb = (id: number) => page.locator(`#thumbs [data-id="${id}"]`);
   const number = (id: number) => thumb(id).locator(".series-number");
   await expect(series).toBeDisabled();
+  await expect(clear).toBeDisabled();
   // Select out of order. Numbers follow the strip, even with gaps.
   await thumb(4).locator(".pick").check();
   await thumb(2).locator(".pick").check();
@@ -258,5 +260,14 @@ test("thumbnails can be reordered by dragging and ticked ones are saved as a num
   for (const c of (await calls()).filter((c) => c.command === "save_png")) expect(c.args).toBeGreaterThan(100);
   // Strip order: 4 comes before 2.
   await expect(page.locator("#toast")).toContainText("2 Bilder gespeichert: Anleitung-001.png … Anleitung-002.png");
+  await expect(thumb(4).locator(".pick")).toBeChecked();
+  await expect(thumb(2).locator(".pick")).toBeChecked();
+  await clear.click();
+  await expect(page.locator("#thumbs .pick:checked")).toHaveCount(0);
+  await expect(page.locator("#thumbs .series-number:visible")).toHaveCount(0);
+  await expect(series).toBeDisabled();
+  await expect(clear).toBeDisabled();
+  await expect(thumb(4)).toHaveAttribute("aria-selected", "true");
+  expect(await order()).toEqual([4, 1, 2, 3]);
   expect(errors).toEqual([]);
 });

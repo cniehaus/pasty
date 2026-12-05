@@ -620,7 +620,6 @@ function flushSave() {
 function renderStrip() {
   const thumbs = $<HTMLDivElement>("#thumbs");
   thumbs.innerHTML = "";
-  thumbs.classList.toggle("picking", picked.size > 0);
   docs.forEach((d, i) => {
     const item = document.createElement("div");
     item.className = "thumb";
@@ -634,12 +633,10 @@ function renderStrip() {
       `<span class="series-number" aria-hidden="true" hidden></span>` +
       `<button class="remove" aria-label="Aufnahme entfernen">×</button>`;
     const pick = item.querySelector<HTMLInputElement>(".pick")!;
-    pick.checked = picked.has(d.id);
     pick.addEventListener("click", (e) => e.stopPropagation());
     pick.addEventListener("change", () => {
       if (pick.checked) picked.add(d.id);
       else picked.delete(d.id);
-      thumbs.classList.toggle("picking", picked.size > 0);
       updateSeriesSelection();
     });
     item.querySelector(".remove")!.addEventListener("click", (e) => {
@@ -743,19 +740,23 @@ function docOf(item: HTMLElement): Doc | null {
 
 function updateSeriesSelection() {
   const button = $<HTMLButtonElement>("#save-series");
-  const thumbnails = [...document.querySelectorAll<HTMLElement>("#thumbs .thumb")];
+  const thumbs = $<HTMLDivElement>("#thumbs");
+  const thumbnails = [...thumbs.querySelectorAll<HTMLElement>(".thumb")];
   const count = thumbnails.filter((item) => picked.has(Number(item.dataset.id))).length;
+  thumbs.classList.toggle("picking", count > 0);
   let index = 0;
   for (const item of thumbnails) {
     const number = item.querySelector<HTMLElement>(".series-number")!;
     const checkbox = item.querySelector<HTMLInputElement>(".pick")!;
     const selected = picked.has(Number(item.dataset.id));
+    checkbox.checked = selected;
     number.hidden = !selected;
     number.textContent = selected ? seriesNumber(++index, count) : "";
     if (selected) checkbox.setAttribute("aria-description", `Exportnummer ${number.textContent}`);
     else checkbox.removeAttribute("aria-description");
   }
   button.disabled = count === 0;
+  $<HTMLButtonElement>("#clear-series").disabled = count === 0;
   button.textContent = count > 0 ? `Serie speichern (${count}) …` : "Serie speichern …";
 }
 
@@ -1275,6 +1276,10 @@ function buildPanels() {
   }
   $("#new-capture").addEventListener("click", () => void invoke("start_capture"));
   $("#save-series").addEventListener("click", () => void saveSeries());
+  $("#clear-series").addEventListener("click", () => {
+    picked.clear();
+    updateSeriesSelection();
+  });
   $("#empty-capture").addEventListener("click", () => void invoke("start_capture"));
 
   // Buttons must not steal keyboard focus from the editor shortcuts.

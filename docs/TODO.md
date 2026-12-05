@@ -26,7 +26,9 @@ Stand: 05.12.2026 (Entwicklungsstand nach 0.1.27)
 
 ## Editor und Aufnahme
 
-- [x] **Mehrfachauswahl für Serien** per Häkchen in der Miniaturleiste ([#7](https://github.com/cniehaus/pasty/issues/7))
+- [x] **Mehrfachauswahl für Serien** per Häkchen in der Miniaturleiste
+- [ ] **Mehrfachauswahl von Annotationen** mit Strg bzw. ⌘ für gemeinsames
+      Bearbeiten oder Löschen ([#7](https://github.com/cniehaus/pasty/issues/7))
 - [ ] **Collage** aus mehreren Bildern der Miniaturleiste
 - [ ] **Hilfslinien bei der Auswahl** – Variante klären:
   - Lupe mit Pixelraster neben dem Mauszeiger
@@ -61,6 +63,7 @@ Stand: 05.12.2026 (Entwicklungsstand nach 0.1.27)
 - [x] **Drehen und Spiegeln** im Editor
 - [x] **Miniaturleiste umsortieren** (ziehen) und **Serie speichern**: angehakte Aufnahmen als `Name-001.png`, `Name-002.png` … in Leistenreihenfolge
 - [x] **Exportnummern** an den ausgewählten Miniaturen anzeigen und beim Umsortieren oder Abwählen aktualisieren
+- [x] **Auswahl leeren** entfernt alle Häkchen einer Serie. Die geöffnete Aufnahme bleibt im Editor.
 - [ ] **Effekte** für das ganze Bild: Schatten, Rahmen, abgerundete Ecken, abgerissene Kante
 - [ ] **Mauszeiger mit aufnehmen** (Einstellung)
 - [ ] **Freihand-Stift** und **gefülltes Rechteck** (abdecken, z. B. mit Weiß)
