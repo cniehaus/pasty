@@ -631,6 +631,7 @@ function renderStrip() {
     item.innerHTML =
       `<img alt="" draggable="false" src="${d.thumb}">` +
       `<input type="checkbox" class="pick" title="Für „Serie speichern“ auswählen" aria-label="Aufnahme ${i + 1} für die Serie auswählen">` +
+      `<span class="series-number" aria-hidden="true" hidden></span>` +
       `<button class="remove" aria-label="Aufnahme entfernen">×</button>`;
     const pick = item.querySelector<HTMLInputElement>(".pick")!;
     pick.checked = picked.has(d.id);
@@ -639,7 +640,7 @@ function renderStrip() {
       if (pick.checked) picked.add(d.id);
       else picked.delete(d.id);
       thumbs.classList.toggle("picking", picked.size > 0);
-      updateSeriesButton();
+      updateSeriesSelection();
     });
     item.querySelector(".remove")!.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -648,7 +649,7 @@ function renderStrip() {
     setupThumbDrag(thumbs, item);
     thumbs.append(item);
   });
-  updateSeriesButton();
+  updateSeriesSelection();
   thumbs.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
 }
 
@@ -689,9 +690,13 @@ function setupThumbDrag(thumbs: HTMLDivElement, item: HTMLDivElement) {
         return e.clientX < r.left + r.width / 2;
       });
       if (before) {
-        if (item.nextElementSibling !== before) thumbs.insertBefore(item, before);
+        if (item.nextElementSibling !== before) {
+          thumbs.insertBefore(item, before);
+          updateSeriesSelection();
+        }
       } else if (thumbs.lastElementChild !== item) {
         thumbs.append(item);
+        updateSeriesSelection();
       }
       // Follow the pointer from wherever the item sits in the layout now.
       const laidOut = item.getBoundingClientRect().left - shift;
@@ -736,9 +741,20 @@ function docOf(item: HTMLElement): Doc | null {
   return docs.find((x) => x.id === Number(item.dataset.id)) ?? null;
 }
 
-function updateSeriesButton() {
+function updateSeriesSelection() {
   const button = $<HTMLButtonElement>("#save-series");
-  const count = docs.filter((d) => picked.has(d.id)).length;
+  const thumbnails = [...document.querySelectorAll<HTMLElement>("#thumbs .thumb")];
+  const count = thumbnails.filter((item) => picked.has(Number(item.dataset.id))).length;
+  let index = 0;
+  for (const item of thumbnails) {
+    const number = item.querySelector<HTMLElement>(".series-number")!;
+    const checkbox = item.querySelector<HTMLInputElement>(".pick")!;
+    const selected = picked.has(Number(item.dataset.id));
+    number.hidden = !selected;
+    number.textContent = selected ? seriesNumber(++index, count) : "";
+    if (selected) checkbox.setAttribute("aria-description", `Exportnummer ${number.textContent}`);
+    else checkbox.removeAttribute("aria-description");
+  }
   button.disabled = count === 0;
   button.textContent = count > 0 ? `Serie speichern (${count}) …` : "Serie speichern …";
 }
@@ -1083,8 +1099,11 @@ async function saveSeries() {
 /** "…/Name.png" → "…/Name-001.png", "…/Name-002.png" … (at least 3 digits). */
 function seriesPaths(chosen: string, count: number): string[] {
   const base = chosen.replace(/\.png$/i, "");
-  const digits = Math.max(3, String(count).length);
-  return Array.from({ length: count }, (_, i) => `${base}-${String(i + 1).padStart(digits, "0")}.png`);
+  return Array.from({ length: count }, (_, i) => `${base}-${seriesNumber(i + 1, count)}.png`);
+}
+
+function seriesNumber(position: number, count: number): string {
+  return String(position).padStart(Math.max(3, String(count).length), "0");
 }
 
 function fileName(path: string): string {

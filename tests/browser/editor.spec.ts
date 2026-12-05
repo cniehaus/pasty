@@ -207,6 +207,17 @@ test("thumbnails can be reordered by dragging and ticked ones are saved as a num
   await expect.poll(order).toEqual([1, 2, 3, 4]);
   await expect(page.locator('#thumbs [data-id="4"]')).toHaveAttribute("aria-selected", "true");
 
+  const series = page.locator("#save-series");
+  const thumb = (id: number) => page.locator(`#thumbs [data-id="${id}"]`);
+  const number = (id: number) => thumb(id).locator(".series-number");
+  await expect(series).toBeDisabled();
+  // Select out of order. Numbers follow the strip, even with gaps.
+  await thumb(4).locator(".pick").check();
+  await thumb(2).locator(".pick").check();
+  await expect(number(2)).toHaveText("001");
+  await expect(number(4)).toHaveText("002");
+  await expect(number(3)).toBeHidden();
+
   // Drag the fourth capture in front of the first.
   const from = (await page.locator('#thumbs [data-id="4"] img').boundingBox())!;
   const to = (await page.locator('#thumbs [data-id="1"]').boundingBox())!;
@@ -221,10 +232,14 @@ test("thumbnails can be reordered by dragging and ticked ones are saved as a num
   // The drag doesn't count as a click that switches captures.
   await expect(page.locator('#thumbs [data-id="4"]')).toHaveAttribute("aria-selected", "true");
 
-  const series = page.locator("#save-series");
-  await expect(series).toBeDisabled();
-  await page.locator('#thumbs [data-id="2"] .pick').check();
-  await page.locator('#thumbs [data-id="4"] .pick').check();
+  await expect(number(4)).toHaveText("001");
+  await expect(number(2)).toHaveText("002");
+  await thumb(4).locator(".pick").uncheck();
+  await expect(number(4)).toBeHidden();
+  await expect(number(2)).toHaveText("001");
+  await thumb(4).locator(".pick").check();
+  await expect(number(4)).toHaveText("001");
+  await expect(number(2)).toHaveText("002");
   await expect(series).toHaveText("Serie speichern (2) …");
 
   // Declining the overwrite question saves nothing.

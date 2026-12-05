@@ -3,7 +3,7 @@
 Offene Punkte und erledigte Meilensteine, nach Bereich sortiert. Die
 [SPEC](SPEC.md) beschreibt den Funktionsumfang und die Roadmap.
 
-Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
+Stand: 05.12.2026 (Entwicklungsstand nach 0.1.27)
 
 ## Stabilität
 
@@ -26,7 +26,7 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 
 ## Editor und Aufnahme
 
-- [ ] **Mehrfachauswahl** in der Miniaturleiste ([#7](https://github.com/cniehaus/pasty/issues/7))
+- [x] **Mehrfachauswahl für Serien** per Häkchen in der Miniaturleiste ([#7](https://github.com/cniehaus/pasty/issues/7))
 - [ ] **Collage** aus mehreren Bildern der Miniaturleiste
 - [ ] **Hilfslinien bei der Auswahl** – Variante klären:
   - Lupe mit Pixelraster neben dem Mauszeiger
@@ -40,9 +40,9 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
       eingefrorenen Monitorbild für Pasta-Fenster und als Rückfall)
 - [x] **Miniaturleiste** auf die letzten 20 Aufnahmen der laufenden Sitzung begrenzen,
       auch bei geöffnetem Editor
-- [ ] **Vorschaurahmen beim Ziehen** für Betonen, Unkenntlich und Lupe
+- [x] **Vorschaurahmen beim Ziehen** für Betonen, Unkenntlich und Lupe
       ([#8](https://github.com/cniehaus/pasty/issues/8))
-- [ ] **Einstellungen** im Windows-Editor leichter auffindbar machen
+- [x] **Einstellungen** über eine Schaltfläche im Editor öffnen
       ([#16](https://github.com/cniehaus/pasty/issues/16))
 - [x] Strichbreite als **Zahl** statt nur S/M/L (Pfeile und Rahmen, 1–40 pt)
 - [x] **Textmarker** (multiplizierend, eigene Markerfarben)
@@ -60,6 +60,7 @@ Stand: 04.12.2026 (Entwicklungsstand nach 0.1.25)
 - [x] **Letzten Bereich erneut aufnehmen** (eigenes Kürzel, ohne neu zu markieren)
 - [x] **Drehen und Spiegeln** im Editor
 - [x] **Miniaturleiste umsortieren** (ziehen) und **Serie speichern**: angehakte Aufnahmen als `Name-001.png`, `Name-002.png` … in Leistenreihenfolge
+- [x] **Exportnummern** an den ausgewählten Miniaturen anzeigen und beim Umsortieren oder Abwählen aktualisieren
 - [ ] **Effekte** für das ganze Bild: Schatten, Rahmen, abgerundete Ecken, abgerissene Kante
 - [ ] **Mauszeiger mit aufnehmen** (Einstellung)
 - [ ] **Freihand-Stift** und **gefülltes Rechteck** (abdecken, z. B. mit Weiß)

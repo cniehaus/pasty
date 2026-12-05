@@ -722,6 +722,20 @@ kbd {
   opacity: 1;
 }
 
+.thumb .series-number {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: #222;
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
 .thumb {
   touch-action: none;
   -webkit-user-drag: none;
