@@ -26,7 +26,11 @@ test("deleting an empty folder while a rename is saving uses the new filename", 
                 settings: { sharedFolder: "" },
               };
             case "shared_snippets":
-              return { snippets: [], status: "", ok: true };
+              return {
+                snippets: [{ id: "shared:ready", folder: "Team", title: "Teambaustein", trigger: "",
+                  text: "Text", vars: [], formFields: null, extra: {}, unsupported: "" }],
+                status: "", ok: true,
+              };
             case "get_profile":
               return [];
             case "take_new_snippet":
@@ -53,6 +57,7 @@ test("deleting an empty folder while a rename is saving uses the new filename", 
   const errors: Error[] = [];
   page.on("pageerror", (e) => errors.push(e));
   await page.goto("/snippets.html");
+  await expect(page.getByRole("option", { name: /Teambaustein/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Alt 0", exact: true }).click();
   await page.locator("#rename-folder").click();
@@ -142,4 +147,51 @@ test("copying a shared snippet drops the original shortcuts from the saved copy"
   expect(originalSnippet.trigger).toBe(";hallo");
   expect(originalSnippet.aliases).toEqual([";hi"]);
   expect(originalSnippet.extra.triggers).toEqual([";hallo", ";hi"]);
+});
+
+test("the shortcut hint explains alias conflicts and which snippet wins", async ({ page }) => {
+  await page.addInitScript(() => {
+    const base = { text: "Text", vars: [], formFields: null, extra: {}, unsupported: "" };
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        async invoke(command: string) {
+          switch (command) {
+            case "plugin:event|listen": return 1;
+            case "get_library": return {
+              folders: [{ id: "Eigene.yml", name: "Eigene", extra: {} }],
+              snippets: [
+                { ...base, id: "a", folder: "Eigene.yml", title: "Privater Gruß", trigger: ";gruss", aliases: [";hallO"] },
+                { ...base, id: "b", folder: "Eigene.yml", title: "Zweiter Baustein", trigger: ";anders" },
+              ],
+              settings: { sharedFolder: "Gemeinsam" },
+            };
+            case "shared_snippets": return {
+              snippets: [{ ...base, id: "shared:1", folder: "Team", title: "Teamgruß", trigger: ";hallO" }],
+              status: "", ok: true,
+            };
+            case "get_profile": return [];
+            case "take_new_snippet": return null;
+            case "save_library": return { saved: [], deleted: [], error: null };
+            default: throw new Error(`Unexpected Tauri command: ${command}`);
+          }
+        },
+      },
+    });
+  });
+  await page.goto("/snippets.html");
+  const hint = page.locator("#trigger-hint");
+  await page.getByRole("option", { name: /Teamgruß/ }).click();
+  await expect(hint).toContainText("„;hallO“ fügt den eigenen Baustein „Privater Gruß“ ein.");
+
+  await page.getByRole("option", { name: /Zweiter Baustein/ }).click();
+  await page.locator("#trigger").fill(";hallo");
+  await expect(hint).toContainText("Pasta ersetzt es durch den Baustein.");
+  await page.locator("#trigger").fill(";hallO");
+  await expect(hint).toContainText("„;hallO“ bleibt beim Tippen stehen: Mehrere eigene Bausteine");
+  await page.getByRole("option", { name: /Privater Gruß/ }).click();
+  await expect(hint).toContainText("„;hallO“ bleibt beim Tippen stehen");
+  await expect(hint).toContainText("Weitere Kürzel (aus der Datei): ;hallO");
+  await page.getByRole("option", { name: /Teamgruß/ }).click();
+  await expect(hint).toContainText("„;hallO“ bleibt beim Tippen stehen");
 });

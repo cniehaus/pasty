@@ -36,9 +36,11 @@ import {
   setFieldOptions,
   showSettings,
   snippetLabel,
+  snippetsByTrigger,
   syncPresetVars,
   useProfile,
   usedVars,
+  usableSnippet,
 } from "./snippet-model";
 
 const SAVE_DELAY_MS = 400;
@@ -150,14 +152,26 @@ function visibleSnippets(): Snippet[] {
 
 /** Problem with the trigger, or "" when fine. */
 function triggerProblem(snippet: Snippet): string {
-  // Case matters, as in espanso: ":A:" (Α) and ":a:" (α) are different.
-  const trigger = snippet.trigger.trim();
-  if (!trigger) return "";
-  if (/\s/.test(trigger)) return "Das Kürzel darf keine Leerzeichen enthalten.";
-  const other = [...library.snippets, ...shared.snippets].find(
-    (s) => s.id !== snippet.id && allTriggers(s).includes(trigger),
-  );
-  return other ? `Das Kürzel hat schon „${snippetLabel(other)}“.` : "";
+  const triggers = [...new Set(allTriggers(snippet))];
+  if (triggers.some((trigger) => /\s/.test(trigger))) return "Kürzel dürfen keine Leerzeichen enthalten.";
+  if (!triggers.length || !usableSnippet(snippet)) return "";
+
+  const own = snippetsByTrigger(library.snippets);
+  const common = snippetsByTrigger(shared.snippets);
+  return triggers.flatMap((trigger) => {
+    const privateMatches = own.get(trigger) ?? [];
+    const sharedMatches = common.get(trigger) ?? [];
+    if (privateMatches.length > 1) {
+      return [`„${trigger}“ bleibt beim Tippen stehen: Mehrere eigene Bausteine verwenden das Kürzel (${privateMatches.map(snippetLabel).join(", ")}).`];
+    }
+    if (privateMatches.length === 1 && sharedMatches.length > 0) {
+      return [`„${trigger}“ fügt den eigenen Baustein „${snippetLabel(privateMatches[0])}“ ein.`];
+    }
+    if (sharedMatches.length > 1) {
+      return [`„${trigger}“ bleibt beim Tippen stehen: Mehrere gemeinsame Bausteine verwenden das Kürzel (${sharedMatches.map(snippetLabel).join(", ")}).`];
+    }
+    return [];
+  }).join(" ");
 }
 
 /** Problems in the text (field names espanso can't use, unknown variables). */
@@ -578,11 +592,10 @@ function updateDerived(s: Snippet) {
   const aliases = s.aliases?.length ? ` Weitere Kürzel (aus der Datei): ${s.aliases.join("  ")}` : "";
   const hint = $("trigger-hint");
   hint.classList.toggle("error", !!problem);
-  hint.textContent =
-    problem ||
-    `Das Kürzel irgendwo tippen – Pasta ersetzt es durch den Baustein.${
-      library.settings.shortcuts.picker ? ` Oder ${formatShortcut(library.settings.shortcuts.picker)} drücken und suchen.` : ""
-    }${aliases}`;
+  const searchHint = library.settings.shortcuts.picker
+    ? ` Oder ${formatShortcut(library.settings.shortcuts.picker)} drücken und suchen.`
+    : "";
+  hint.textContent = (problem || `Das Kürzel irgendwo tippen – Pasta ersetzt es durch den Baustein.${searchHint}`) + aliases;
 
   const textIssue = isShared(s) ? "" : textProblem(s);
   $("text-problem").hidden = !textIssue;

@@ -70,6 +70,23 @@ export function allTriggers(s: Pick<Snippet, "trigger" | "aliases">): string[] {
   return [s.trigger, ...(s.aliases ?? [])].map((t) => t.trim()).filter(Boolean);
 }
 
+export function usableSnippet(snippet: Snippet): boolean {
+  return !!snippet.text.trim() && !snippet.unsupported;
+}
+
+/** Group usable snippets by their case-sensitive main and alternative shortcuts. */
+export function snippetsByTrigger(snippets: readonly Snippet[]): Map<string, Snippet[]> {
+  const index = new Map<string, Snippet[]>();
+  for (const snippet of snippets.filter(usableSnippet)) {
+    for (const trigger of new Set(allTriggers(snippet))) {
+      const matches = index.get(trigger);
+      if (matches) matches.push(snippet);
+      else index.set(trigger, [snippet]);
+    }
+  }
+  return index;
+}
+
 /** One entry of espanso's `form_fields`, as stored in the file. */
 export interface EspansoField {
   type?: string;

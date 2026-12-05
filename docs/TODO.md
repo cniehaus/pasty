@@ -78,6 +78,9 @@ Stand: 05.12.2026 (Entwicklungsstand nach 0.1.27)
 - [x] **espanso-Dateiformat** für die in der [SPEC](SPEC.md#textbausteine)
       beschriebenen Funktionen
 - [x] **Textexpansion** beim Tippen (sofort; mehrdeutige Kürzel und `word: true` nach Leer-/Satzzeichen)
+- [x] **Kürzelkonflikte** einschließlich Aliassen in der Bausteinverwaltung anzeigen.
+      Eigene Bausteine haben Vorrang. Wenn in der vorrangigen Gruppe mehrere
+      Bausteine dasselbe Kürzel verwenden, bleibt es beim Tippen stehen.
 - [x] **Auswahlfenster** per Tastenkürzel (meistgenutzte zuerst)
 - [x] **Gemeinsame Bausteine** aus einem Ordner auf dem Netzlaufwerk
 - [x] **Statistik** (lokal, abschaltbar)

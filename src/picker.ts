@@ -31,8 +31,10 @@ import {
   setGlobalVars,
   showSnippets,
   snippetLabel,
+  snippetsByTrigger,
   statsKey,
   triggerSpecs,
+  usableSnippet,
 } from "./snippet-model";
 
 type Tab = "snippets" | "history" | "emoji";
@@ -99,9 +101,8 @@ async function load() {
     const key = statsKey(folder, snippet);
     return { snippet, folder, key, uses: uses.get(key) ?? 0 };
   };
-  const usable = (s: Snippet) => s.text.trim() && !s.unsupported;
-  const own = library.snippets.filter(usable).map((s) => toChoice(s, folderName(s.folder)));
-  const common = shared.snippets.filter(usable).map((s) => toChoice(s, `Gemeinsam/${s.folder}`));
+  const own = library.snippets.filter(usableSnippet).map((s) => toChoice(s, folderName(s.folder)));
+  const common = shared.snippets.filter(usableSnippet).map((s) => toChoice(s, `Gemeinsam/${s.folder}`));
   choices = [...own, ...common]
     // Most used first, then by title.
     .sort((a, b) => b.uses - a.uses || snippetLabel(a.snippet).localeCompare(snippetLabel(b.snippet), "de"));
@@ -115,15 +116,15 @@ async function load() {
 
 /** An ambiguous shortcut in one group remains available only through the picker. */
 function expansions(group: Choice[]): Map<string, ExpansionChoice | null> {
-  const result = new Map<string, ExpansionChoice | null>();
-  for (const choice of group) {
-    for (const spec of triggerSpecs(choice.snippet)) {
-      const current = result.get(spec.trigger);
-      if (current === undefined) result.set(spec.trigger, { choice, spec });
-      else if (current?.choice !== choice) result.set(spec.trigger, null);
-    }
-  }
-  return result;
+  const choices = new Map(group.map((choice) => [choice.snippet, choice]));
+  return new Map([...snippetsByTrigger([...choices.keys()])].map(([trigger, matches]) => {
+    if (matches.length > 1) return [trigger, null];
+    const snippet = matches[0];
+    return [trigger, {
+      choice: choices.get(snippet)!,
+      spec: triggerSpecs(snippet).find((spec) => spec.trigger === trigger)!,
+    }];
+  }));
 }
 
 /**
