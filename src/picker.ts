@@ -307,9 +307,13 @@ function listItem(item: Choice | Entry): HTMLButtonElement {
       span("folder", when(item.time)),
     );
   } else {
+    const { snippet } = item;
+    const trigger = snippet.trigger.trim();
+    const title = snippet.title.trim();
+    const firstLine = snippet.text.replaceAll(CURSOR_MARK, "").trim().split(/\r?\n/, 1)[0].trim();
     button.append(
-      span("title", snippetLabel(item.snippet)),
-      span("trigger", item.snippet.trigger),
+      span("title", (title && title !== trigger ? title : firstLine) || "Ohne Titel"),
+      span("trigger", trigger),
       span("folder", item.folder),
     );
   }
