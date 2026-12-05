@@ -15,22 +15,24 @@ import { emojiKey, loadEmojis, renderEmojis, resetEmojis } from "./picker-emoji"
 import { storedImageUrl } from "./images";
 import {
   type Snippet,
+  type TriggerSpec,
   allTriggers,
   choiceVars,
   inputFields,
   CURSOR_MARK,
   cursorMark,
   loadLibrary,
+  loadProfile,
   placeCursor,
   loadSharedSnippets,
   recordUse,
   refreshClipboard,
   render,
+  setGlobalVars,
   showSnippets,
   snippetLabel,
   statsKey,
   triggerSpecs,
-  useProfile,
 } from "./snippet-model";
 
 type Tab = "snippets" | "history" | "emoji";
@@ -50,6 +52,8 @@ interface Choice {
   uses: number;
 }
 
+type ExpansionChoice = { choice: Choice; spec: TriggerSpec };
+
 /** A clipboard history entry (history.rs). */
 interface Entry {
   id: number;
@@ -67,6 +71,8 @@ const IS_MAC = navigator.userAgent.includes("Mac");
 
 let tab: Tab = "snippets";
 let choices: Choice[] = [];
+let expansionChoices = new Map<string, ExpansionChoice | null>();
+let loadVersion = 0;
 let entries: Entry[] = [];
 /** Shown items of the current tab. */
 let visible: (Choice | Entry)[] = [];
@@ -77,12 +83,15 @@ let busy = false;
 // ------------------------------------------------------------ snippets ---
 
 async function load() {
-  const [library, shared, stats] = await Promise.all([
+  const version = ++loadVersion;
+  const [library, shared, stats, profile] = await Promise.all([
     loadLibrary(),
     loadSharedSnippets(),
     invoke<{ key: string; count: number }[]>("get_stats", { since: null }),
-    useProfile(),
+    loadProfile(),
   ]);
+  if (version !== loadVersion) return;
+  setGlobalVars(profile);
   showTabHint(library.settings.shortcuts?.picker ?? SHORTCUT_DEFAULTS.picker);
   const uses = new Map(stats.map((s) => [s.key, s.count]));
   const folderName = (id: string) => library.folders.find((f) => f.id === id)?.name ?? "";
@@ -90,17 +99,31 @@ async function load() {
     const key = statsKey(folder, snippet);
     return { snippet, folder, key, uses: uses.get(key) ?? 0 };
   };
-  choices = [
-    ...library.snippets.map((s) => toChoice(s, folderName(s.folder))),
-    ...shared.snippets.map((s) => toChoice(s, `Gemeinsam/${s.folder}`)),
-  ]
-    .filter((c) => c.snippet.text.trim() && !c.snippet.unsupported)
+  const usable = (s: Snippet) => s.text.trim() && !s.unsupported;
+  const own = library.snippets.filter(usable).map((s) => toChoice(s, folderName(s.folder)));
+  const common = shared.snippets.filter(usable).map((s) => toChoice(s, `Gemeinsam/${s.folder}`));
+  choices = [...own, ...common]
     // Most used first, then by title.
     .sort((a, b) => b.uses - a.uses || snippetLabel(a.snippet).localeCompare(snippetLabel(b.snippet), "de"));
   if (tab === "snippets") filter();
   // The expander (Rust) watches for these triggers.
-  const triggers = choices.flatMap((c) => triggerSpecs(c.snippet));
-  await invoke("set_triggers", { triggers, enabled: library.settings.expandEnabled });
+  const enabled = library.settings.expandEnabled;
+  expansionChoices = enabled ? new Map([...expansions(common), ...expansions(own)]) : new Map();
+  const triggers = [...expansionChoices.values()].flatMap((entry) => entry ? [entry.spec] : []);
+  await invoke("set_triggers", { triggers, enabled });
+}
+
+/** An ambiguous shortcut in one group remains available only through the picker. */
+function expansions(group: Choice[]): Map<string, ExpansionChoice | null> {
+  const result = new Map<string, ExpansionChoice | null>();
+  for (const choice of group) {
+    for (const spec of triggerSpecs(choice.snippet)) {
+      const current = result.get(spec.trigger);
+      if (current === undefined) result.set(spec.trigger, { choice, spec });
+      else if (current?.choice !== choice) result.set(spec.trigger, null);
+    }
+  }
+  return result;
 }
 
 /**
@@ -108,7 +131,7 @@ async function load() {
  * fields if needed (showing this window), then pastes the snippet.
  */
 async function expand(id: number, trigger: string, separator: string | null) {
-  const c = choices.find((x) => allTriggers(x.snippet).includes(trigger));
+  const c = expansionChoices.get(trigger)?.choice;
   const original = trigger + (separator ?? "");
   if (!c || busy) {
     await invoke("insert_expansion", { id, text: original }).catch(console.error);
