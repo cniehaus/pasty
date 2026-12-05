@@ -57,7 +57,10 @@ pub async fn save_png(app: AppHandle, request: Request<'_>) -> Result<String, St
 /// series, so the editor can ask before overwriting).
 #[tauri::command]
 pub fn existing_files(paths: Vec<String>) -> Vec<String> {
-    paths.into_iter().filter(|p| Path::new(p).exists()).collect()
+    paths
+        .into_iter()
+        .filter(|p| Path::new(p).exists())
+        .collect()
 }
 
 pub(crate) fn raw_body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {

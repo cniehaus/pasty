@@ -246,7 +246,9 @@ mod tests {
     #[test]
     fn eviction_drops_the_oldest_capture_even_after_reordering() {
         let store = ImageStore::default();
-        let ids: Vec<u32> = (0..MAX_CAPTURES).map(|i| store.add_capture(vec![i as u8])).collect();
+        let ids: Vec<u32> = (0..MAX_CAPTURES)
+            .map(|i| store.add_capture(vec![i as u8]))
+            .collect();
         // Oldest capture moved to the end, the second oldest to the front.
         let mut order = ids[1..].to_vec();
         order.push(ids[0]);
