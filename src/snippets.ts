@@ -419,13 +419,14 @@ function deleteSnippet() {
   renderSidebar();
 }
 
-/** Copies a shared snippet into the first own folder (without trigger,
- *  which the shared one keeps). */
+/** Copies a shared snippet into the first own folder without its shortcuts. */
 function copyShared() {
   const s = findSnippet(selectedId);
   if (!s) return;
   const folder = library.folders[0].id;
-  const copy: Snippet = { ...structuredClone(s), id: newId(), folder, trigger: "" };
+  const copy: Snippet = { ...structuredClone(s), id: newId(), folder, trigger: "", aliases: [] };
+  // The writer uses the original espanso trigger list if it is still present.
+  delete copy.extra.triggers;
   library.snippets.push(copy);
   scheduleSave();
   view = { kind: "folder", id: folder };

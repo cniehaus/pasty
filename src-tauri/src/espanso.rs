@@ -457,4 +457,23 @@ matches:
         expected.insert("triggers".into(), json!([":new", ":alias"]));
         assert_eq!(reloaded[0].extra, expected);
     }
+
+    #[test]
+    fn a_copy_without_shortcuts_stays_without_shortcuts_after_reloading() {
+        let yaml =
+            "matches:\n- triggers: [';hallo', ';hi']\n  form: 'Hallo [[Name]]'\n  word: true\n";
+        let (original, _) = parse(yaml, "Mails").unwrap();
+        let mut copy = original[0].clone();
+        copy.trigger.clear();
+        copy.aliases.clear();
+        copy.extra.remove("triggers");
+
+        let written = write(&[copy], &Map::new()).unwrap();
+        let (loaded, _) = parse(&written, "Eigene").unwrap();
+        assert!(loaded[0].trigger.is_empty());
+        assert!(loaded[0].aliases.is_empty());
+        assert!(!loaded[0].extra.contains_key("triggers"));
+        assert_eq!(loaded[0].text, original[0].text);
+        assert_eq!(loaded[0].extra["word"], json!(true));
+    }
 }

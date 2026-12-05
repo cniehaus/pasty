@@ -79,3 +79,67 @@ test("deleting an empty folder while a rename is saving uses the new filename", 
   expect(remove.library.folders.map((folder) => folder.id)).toEqual(["Behalten.yml"]);
   expect(errors).toEqual([]);
 });
+
+test("copying a shared snippet drops the original shortcuts from the saved copy", async ({ page }) => {
+  await page.addInitScript(() => {
+    const shared = {
+      id: "shared:1",
+      title: "Begrüßung",
+      trigger: ";hallo",
+      aliases: [";hi"],
+      text: "Hallo [[Name]], heute ist {{datum}}.",
+      vars: [{ name: "datum", type: "date", params: { format: "%d.%m.%Y" } }],
+      formFields: { Name: { default: "Team" } },
+      extra: { triggers: [";hallo", ";hi"], word: true },
+      folder: "Mails",
+      unsupported: "",
+    };
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        async invoke(command: string, args: { library: Library }) {
+          switch (command) {
+            case "plugin:event|listen": return 1;
+            case "get_library": return {
+              folders: [{ id: "Eigene.yml", name: "Eigene", extra: {} }],
+              snippets: [],
+              settings: { sharedFolder: "Gemeinsam" },
+            };
+            case "shared_snippets": return { snippets: [shared], status: "", ok: true };
+            case "get_profile": return [];
+            case "take_new_snippet": return null;
+            case "save_library":
+              Object.assign(window, { savedSnippets: structuredClone(args.library.snippets), originalSnippet: shared });
+              return { saved: [], deleted: [], error: null };
+            default: throw new Error(`Unexpected Tauri command: ${command}`);
+          }
+        },
+      },
+    });
+  });
+  await page.goto("/snippets.html");
+  await page.getByRole("option", { name: /Begrüßung/ }).click();
+  await page.getByRole("button", { name: "Als eigenen Baustein kopieren" }).click();
+  await expect(page.locator("#trigger")).toHaveValue("");
+  await expect(page.locator("#saved")).toHaveText("Gespeichert");
+
+  const { savedSnippets, originalSnippet } = await page.evaluate(() => {
+    const result = window as unknown as {
+      savedSnippets: Library["snippets"];
+      originalSnippet: Library["snippets"][number];
+    };
+    return { savedSnippets: result.savedSnippets, originalSnippet: result.originalSnippet };
+  });
+  expect(savedSnippets).toEqual([expect.objectContaining({
+    trigger: "",
+    aliases: [],
+    extra: { word: true },
+    folder: "Eigene.yml",
+    text: originalSnippet.text,
+    vars: originalSnippet.vars,
+    formFields: originalSnippet.formFields,
+  })]);
+  expect(originalSnippet.trigger).toBe(";hallo");
+  expect(originalSnippet.aliases).toEqual([";hi"]);
+  expect(originalSnippet.extra.triggers).toEqual([";hallo", ";hi"]);
+});
