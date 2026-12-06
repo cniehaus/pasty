@@ -152,11 +152,10 @@ test("Escape or leaving the field ends recording without a change", async ({ pag
   expect(await calls(page, "set_shortcut")).toEqual([]);
 });
 
-// Bug: ending the first recording redraws all shortcut buttons. Chromium
-// then loses the click on the second field; WebKit records for a button
-// that is no longer shown (shortcuts paused, the next key press saves an
-// invisible change).
-test.fixme("starting to record another shortcut ends the first recording", async ({ page }) => {
+// Ending the first recording must not redraw the buttons: Chromium would
+// lose the click on the second field, WebKit would record for a button that
+// is no longer shown.
+test("starting to record another shortcut ends the first recording", async ({ page }) => {
   await openSettings(page);
   await shortcutField(page, "Bereich aufnehmen").click();
   await shortcutField(page, "Emoji einfügen").click();
@@ -175,10 +174,9 @@ test("a rejected shortcut shows why and keeps the old one", async ({ page }) => 
   await expect(shortcutField(page, "Bereich aufnehmen")).toHaveText("Strg+Umschalt+2");
 });
 
-// Bug: recording pauses all global shortcuts; Rust only registers them again
-// when the new one is accepted. After a rejection they stay switched off
-// until another shortcut is saved or Pasta restarts.
-test.fixme("after a rejected shortcut, the global shortcuts work again", async ({ page }) => {
+// Recording pauses all global shortcuts; Rust only registers them again when
+// the new one is accepted. After a rejection the window resumes them.
+test("after a rejected shortcut, the global shortcuts work again", async ({ page }) => {
   await openSettings(page, { shortcutError: "Dieses Kürzel ist schon für „Ganzen Bildschirm aufnehmen“ eingestellt." });
   await shortcutField(page, "Bereich aufnehmen").click();
   await page.keyboard.press("Control+Shift+Digit1");

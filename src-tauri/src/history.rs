@@ -312,12 +312,23 @@ fn move_existing_to_top(entries: &mut Vec<Entry>, entry: &Entry) -> bool {
     true
 }
 
+/// `id`, or the next number no entry uses yet.
+fn unused_id(entries: &[Entry], mut id: u64) -> u64 {
+    while entries.iter().any(|e| e.id == id) {
+        id += 1;
+    }
+    id
+}
+
 /// Adds an entry, or moves the same content copied before to the top
 /// (keeping its pin and image file).
-fn add(app: &AppHandle, entry: Entry, image: Option<image::RgbaImage>) {
+fn add(app: &AppHandle, mut entry: Entry, image: Option<image::RgbaImage>) {
     let state = app.state::<HistoryState>();
     let mut entries = state.entries.lock().unwrap();
     if !move_existing_to_top(&mut entries, &entry) {
+        // The id names the image file: two copies within one millisecond
+        // must not share it.
+        entry.id = unused_id(&entries, entry.id);
         if let Some(image) = image {
             let path = match dir(app) {
                 Ok(d) => d.join(image_file(entry.id)),
@@ -523,6 +534,20 @@ mod tests {
             pinned,
             ..new_entry(Kind::Text, text.into())
         }
+    }
+
+    #[test]
+    fn new_entries_get_an_id_no_other_entry_uses() {
+        let entries = vec![
+            text(1000, 1, "a", false),
+            text(1001, 1, "b", false),
+            text(1003, 1, "c", false),
+        ];
+        // Same millisecond as an existing entry: the next free number.
+        assert_eq!(unused_id(&entries, 1000), 1002);
+        assert_eq!(unused_id(&entries, 1003), 1004);
+        assert_eq!(unused_id(&entries, 999), 999);
+        assert_eq!(unused_id(&[], 5), 5);
     }
 
     fn ids(entries: &[Entry]) -> Vec<u64> {

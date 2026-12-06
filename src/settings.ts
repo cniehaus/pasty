@@ -135,17 +135,21 @@ function renderShortcuts() {
   }
 }
 
-async function applyShortcut(action: ShortcutAction, accelerator: string) {
+/** Saves a shortcut; false (with a message) if Pasta refused it. */
+async function applyShortcut(action: ShortcutAction, accelerator: string): Promise<boolean> {
   const error = $("shortcut-error");
+  let ok = false;
   try {
     await invoke("set_shortcut", { action, accelerator });
     settings.shortcuts[action] = accelerator;
     error.hidden = true;
+    ok = true;
   } catch (e) {
     error.textContent = `${formatShortcut(accelerator)}: ${e}`;
     error.hidden = false;
   }
   renderShortcuts();
+  return ok;
 }
 
 /** Waits for a key combination; the current shortcuts are paused meanwhile. */
@@ -164,8 +168,11 @@ function recordShortcut(action: ShortcutAction, field: HTMLButtonElement) {
     }
     const accelerator = shortcutFromEvent(e);
     if (accelerator) {
+      // Saving registers all shortcuts again; a refused one doesn't.
       stop(false);
-      void applyShortcut(action, accelerator);
+      void applyShortcut(action, accelerator).then((ok) => {
+        if (!ok) void invoke("pause_shortcuts", { paused: false });
+      });
     }
   };
   const stop = (resume = true) => {
@@ -174,7 +181,10 @@ function recordShortcut(action: ShortcutAction, field: HTMLButtonElement) {
     stopRecording = null;
     if (resume) {
       void invoke("pause_shortcuts", { paused: false });
-      renderShortcuts();
+      // Only this field: redrawing all would replace the one being clicked
+      // (stopping is often caused by a click on another field).
+      field.classList.remove("recording");
+      field.textContent = formatShortcut(settings.shortcuts[action]);
     }
   };
   const onBlur = () => stop();

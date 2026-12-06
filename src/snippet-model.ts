@@ -379,13 +379,25 @@ export function resolveForStamp(text: string, vars: readonly Var[], values: Reco
   return { text: resolved, vars: dates.filter((v) => used.includes(v.name)) };
 }
 
+/**
+ * `time` moved by espanso's `offset` in seconds. Whole days move in the
+ * calendar, so "tomorrow" stays the next day when the clocks change (a day
+ * may have 23 or 25 hours); the rest moves in seconds.
+ */
+function shiftDate(time: number, offsetSeconds: number): Date {
+  const d = new Date(time);
+  if (!Number.isFinite(offsetSeconds)) return d;
+  const days = Math.trunc(offsetSeconds / 86400);
+  d.setDate(d.getDate() + days);
+  d.setTime(d.getTime() + (offsetSeconds - days * 86400) * 1000);
+  return d;
+}
+
 function evaluate(v: Var, time: number, values: Record<string, string>): string | null {
   const p = v.params ?? {};
   switch (v.type) {
-    case "date": {
-      const offset = Number(p.offset ?? 0) * 1000;
-      return strftime(String(p.format ?? "%x"), new Date(time + offset), String(p.locale ?? DEFAULT_LOCALE));
-    }
+    case "date":
+      return strftime(String(p.format ?? "%x"), shiftDate(time, Number(p.offset ?? 0)), String(p.locale ?? DEFAULT_LOCALE));
     case "echo":
       return String(p.echo ?? "");
     case "random": {

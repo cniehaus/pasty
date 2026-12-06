@@ -154,7 +154,28 @@ fn file_name(name: &str) -> String {
         })
         .collect();
     let safe = safe.trim_start_matches(['.', '_']).trim();
-    format!("{}.yml", if safe.is_empty() { "Ordner" } else { safe })
+    if safe.is_empty() {
+        "Ordner.yml".into()
+    } else if windows_device_name(safe) {
+        // "Con.yml" can't be created on Windows.
+        format!("{safe} Ordner.yml")
+    } else {
+        format!("{safe}.yml")
+    }
+}
+
+/// Names Windows reserves for devices, also with an extension ("nul.txt").
+fn windows_device_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end()
+        .to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit())
 }
 
 fn load_library(app: &AppHandle) -> Result<Library, String> {
@@ -1099,12 +1120,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug: Windows reserved device names (CON, NUL, AUX, PRN, COM1 …) are not avoided; a folder named \"Con\" can't be saved on Windows"]
     fn file_names_avoid_windows_device_names() {
         for name in ["CON", "nul", "Aux", "PRN", "COM1", "lpt1"] {
             let file = file_name(name);
             assert!(!file.eq_ignore_ascii_case(&format!("{name}.yml")), "{file}");
         }
+        assert_eq!(file_name("Con"), "Con Ordner.yml");
+        assert_eq!(file_name("nul.alt"), "nul.alt Ordner.yml");
+        // Only the exact device names.
+        assert_eq!(file_name("Console"), "Console.yml");
+        assert_eq!(file_name("COM10"), "COM10.yml");
+        assert_eq!(file_name("Auxiliar"), "Auxiliar.yml");
     }
 
     #[test]

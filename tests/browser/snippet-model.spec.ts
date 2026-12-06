@@ -111,15 +111,34 @@ test("render fills in variables and input fields", async ({ page }) => {
   expect(result.globalsCleared).toBe(0);
 });
 
-// "morgen" adds 24 hours, like espanso's `offset`. On the evening before the
-// switch to summer time that day has only 23 hours, so the result skips a day.
-test.fixme("tomorrow is the next calendar day even before the switch to summer time", async ({ page }) => {
+// espanso's `offset` is in seconds. Whole days move in the calendar, so
+// "morgen" is the next day even when the clocks change that night.
+test("date offsets keep whole days across the switch to and from summer time", async ({ page }) => {
   const result = await page.evaluate(async (url) => {
     const { snippets: s } = await import(url) as Units;
     const morgen = s.PRESET_VARS.find((p) => p.var.name === "morgen")!.var;
-    return s.render("{{morgen}}", [morgen], new Date(2026, 2, 28, 23, 30).getTime());
+    const at = (offset: unknown, time: Date, format = "%d.%m.%Y %H:%M") =>
+      s.render("{{d}}", [{ name: "d", type: "date", params: { format, offset } }], time.getTime());
+    return {
+      beforeSpring: s.render("{{morgen}}", [morgen], new Date(2026, 2, 28, 23, 30).getTime()),
+      beforeAutumn: s.render("{{morgen}}", [morgen], new Date(2026, 9, 24, 23, 30).getTime()),
+      week: at(7 * 86400, new Date(2026, 2, 25, 0, 15)),
+      yesterday: at(-86400, new Date(2026, 2, 30, 0, 30)),
+      hours: at(3 * 3600, new Date(2026, 1, 5, 22, 0)),
+      dayAndHours: at(86400 + 1800, new Date(2026, 1, 5, 23, 45)),
+      negativeMix: at(-(86400 + 3600), new Date(2026, 1, 5, 0, 30)),
+      invalid: at("bald", new Date(2026, 1, 5, 9, 0)),
+    };
   }, units);
-  expect(result).toBe("29.03.2026");
+  expect(result.beforeSpring).toBe("29.03.2026");
+  expect(result.beforeAutumn).toBe("25.10.2026");
+  expect(result.week).toBe("01.04.2026 00:15");
+  expect(result.yesterday).toBe("29.03.2026 00:30");
+  expect(result.hours).toBe("06.02.2026 01:00");
+  expect(result.dayAndHours).toBe("07.02.2026 00:15");
+  expect(result.negativeMix).toBe("03.02.2026 23:30");
+  // An unreadable offset is ignored instead of printing "NaN".
+  expect(result.invalid).toBe("05.02.2026 09:00");
 });
 
 test("the cursor mark is removed and counted in visible characters", async ({ page }) => {

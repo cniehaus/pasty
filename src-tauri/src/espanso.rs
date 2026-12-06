@@ -208,11 +208,7 @@ fn to_match(s: &Snippet) -> Value {
             params["fields"] = options.clone();
         }
         vars.push(json!({ "name": FORM_VAR, "type": "form", "params": params }));
-        let mut text = s.text.clone();
-        for f in &fields {
-            text = text.replace(&format!("[[{f}]]"), &format!("{{{{{FORM_VAR}.{f}}}}}"));
-        }
-        text
+        to_form_refs(&s.text)
     };
     map.insert("replace".into(), json!(replace));
     if !vars.is_empty() {
@@ -234,6 +230,27 @@ fn to_match(s: &Snippet) -> Value {
 }
 
 /// `{{form.Name}}` → `[[Name]]` for the form variable `form`.
+/// `[[Name]]` (also written `[[ Name ]]`) → `{{form1.Name}}`; the same
+/// fields `input_fields` finds.
+fn to_form_refs(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else { break };
+        out.push_str(&rest[..start]);
+        let name = after[..end].trim();
+        if name.is_empty() {
+            out.push_str(&rest[start..start + 2 + end + 2]);
+        } else {
+            out.push_str(&format!("{{{{{FORM_VAR}.{name}}}}}"));
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn replace_form_refs(text: &str, form: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -693,7 +710,6 @@ matches:
     }
 
     #[test]
-    #[ignore = "bug: a field written as [[ Name ]] (with spaces) is put into the form layout as [[Name]] but stays literal in `replace`, so espanso asks for it and never inserts it"]
     fn a_field_with_spaces_is_written_as_a_form_reference() {
         let s = Snippet {
             id: "x".into(),
