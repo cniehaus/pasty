@@ -13,6 +13,9 @@ const DOCK_WINDOWS: [&str; 3] = ["editor", "snippets", "settings"];
 /// which may still be listed.
 #[cfg(target_os = "macos")]
 pub fn update(app: &AppHandle, closing: Option<&str>) {
+    use objc2::{AllocAnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
     use tauri::{ActivationPolicy, Manager};
 
     let open = DOCK_WINDOWS
@@ -23,8 +26,28 @@ pub fn update(app: &AppHandle, closing: Option<&str>) {
     } else {
         ActivationPolicy::Accessory
     };
-    if let Err(e) = app.set_activation_policy(policy) {
-        log::warn!("dock icon: {e}");
+    let handle = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        if let Err(e) = handle.set_activation_policy(policy) {
+            log::warn!("dock activation policy: {e}");
+            return;
+        }
+        if !open {
+            return;
+        }
+
+        // Apply the icon when Pasta enters the Dock, including when launched
+        // directly as an executable without an app bundle.
+        let mtm = MainThreadMarker::new().expect("running on the main thread");
+        let data = NSData::with_bytes(include_bytes!("../icons/icon.icns"));
+        let Some(icon) = NSImage::initWithData(NSImage::alloc(), &data) else {
+            log::warn!("could not decode the Pasta Dock icon");
+            return;
+        };
+        // SAFETY: AppKit is called on the main thread with a valid NSImage.
+        unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&icon)) };
+    }) {
+        log::warn!("could not update the Dock: {e}");
     }
 }
 
