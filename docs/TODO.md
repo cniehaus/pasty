@@ -27,8 +27,8 @@ Stand: 05.12.2026 (Entwicklungsstand nach 0.1.27)
 ## Editor und Aufnahme
 
 - [x] **Mehrfachauswahl für Serien** per Häkchen in der Miniaturleiste
-- [ ] **Mehrfachauswahl von Annotationen** mit Strg bzw. ⌘ für gemeinsames
-      Bearbeiten oder Löschen ([#7](https://github.com/cniehaus/pasty/issues/7))
+- [x] **Mehrfachauswahl von Annotationen** mit Strg bzw. ⌘ für gemeinsames
+      Verschieben oder Löschen ([#7](https://github.com/cniehaus/pasty/issues/7))
 - [ ] **Collage** aus mehreren Bildern der Miniaturleiste
 - [ ] **Hilfslinien bei der Auswahl** – Variante klären:
   - Lupe mit Pixelraster neben dem Mauszeiger

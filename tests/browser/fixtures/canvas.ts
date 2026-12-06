@@ -52,6 +52,6 @@ export async function decode(png: Blob): Promise<ImageData> {
 }
 
 export async function pixels(editor: AnnotationCanvas, annotations: Annotation[]) {
-  editor.render(fitMagnifiers(annotations, area), null);
+  editor.render(fitMagnifiers(annotations, area));
   return decode(await editor.exportPng());
 }

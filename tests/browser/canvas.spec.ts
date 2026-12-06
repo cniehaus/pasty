@@ -24,8 +24,8 @@ for (const mode of ["blur", "pixelate"] as const) {
         const first = createEditor("#e31e3d");
         const second = createEditor("#225cff");
         // Populate caches before adding the opaque mask.
-        first.render([effect], null);
-        second.render([effect], null);
+        first.render([effect]);
+        second.render([effect]);
         try {
           const output = [];
           for (const magnifiers of [[], [lens], [{ ...lens, blurOutside: true }]]) {
@@ -149,7 +149,7 @@ for (const background of ["#fafafa", "#111111"]) {
             kind === "spotlight"
               ? { kind, id: "draft", ...spanRect(s, e), color: "#212121", size: "m", shape: "ellipse" }
               : { kind, id: "draft", ...spanRect(s, e), color: "#212121", size: "m", redactMode: "pixelate" };
-          editor.render([], null);
+          editor.render([]);
           const w = window as unknown as Record<string, unknown>;
           w.editor = editor;
           w.cleanPng = Array.from((await decode(await editor.exportPng())).data);
@@ -202,7 +202,7 @@ test("moving a magnifier outlines the lens circle until it is dropped", async ({
   await page.evaluate(async (fixtureUrl) => {
     const { createEditor, lens } = await import(fixtureUrl) as typeof import("./fixtures/canvas");
     const editor = createEditor();
-    editor.render([lens], lens.id);
+    editor.render([lens], new Set([lens.id]));
     (window as unknown as Record<string, unknown>).editor = editor;
   }, fixtureUrl);
   const stage = (await page.locator("#canvas .konvajs-content").boundingBox())!;

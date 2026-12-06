@@ -271,3 +271,107 @@ test("thumbnails can be reordered by dragging and ticked ones are saved as a num
   expect(await order()).toEqual([4, 1, 2, 3]);
   expect(errors).toEqual([]);
 });
+
+test("annotations can be selected, moved and deleted together with one undo per action", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        convertFileSrc: () => "/test-selection-capture.svg",
+        transformCallback: () => 1,
+        async invoke(command: string) {
+          switch (command) {
+            case "plugin:event|listen":
+              return 1;
+            case "list_captures":
+              return [1];
+            case "load_annotations":
+              return JSON.stringify([40, 100, 160].map((x, index) => ({
+                kind: "marker", id: `marker-${index}`, label: String(index + 1),
+                x, y: 40, size: "m", color: "#cc0000",
+              })));
+            case "get_library":
+              return { folders: [], snippets: [], settings: {} };
+            case "shared_snippets":
+              return { snippets: [], status: "", ok: true };
+            case "get_profile":
+              return [];
+            case "save_annotations":
+              return;
+            default:
+              throw new Error(`Unexpected Tauri command: ${command}`);
+          }
+        },
+      },
+    });
+  });
+  await page.route("**/test-selection-capture.svg*", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="white"/></svg>',
+  }));
+  await page.goto("/editor.html");
+
+  const stage = page.locator("#stage .konvajs-content");
+  await expect(stage).toBeVisible();
+  await page.keyboard.press("v");
+  const markerState = () => page.evaluate(async (fixtureUrl) => {
+    const { Konva } = await import(fixtureUrl) as typeof import("./fixtures/canvas");
+    const stage = Konva.stages.find((s) => s.container().id === "stage")!;
+    return stage.find(".annotation").map((node) => ({
+      id: node.id(), x: node.x(), y: node.y(), screen: node.getAbsolutePosition(),
+    }));
+  }, "/tests/browser/fixtures/canvas.ts");
+  const markerPositions = async () => (await markerState()).map(({ id, x, y }) => ({ id, x, y }));
+  const initial = await markerPositions();
+  const [first, second, third] = await markerState();
+  const clickMarker = (marker: typeof first, modifiers: ("Control" | "Meta")[] = []) =>
+    stage.click({ position: marker.screen, modifiers });
+  const title = page.locator("#props-title");
+
+  await clickMarker(first);
+  await clickMarker(second, ["Control"]);
+  await clickMarker(third, ["Meta"]);
+  await expect(title).toHaveText("Ausgewählt: 3 Elemente");
+  await clickMarker(third, ["Meta"]);
+  await expect(title).toHaveText("Ausgewählt: 2 Elemente");
+
+  const box = (await stage.boundingBox())!;
+  const from = { x: box.x + first.screen.x, y: box.y + first.screen.y };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 25, from.y + 15, { steps: 5 });
+  const duringDrag = await markerPositions();
+  expect(duringDrag[0].x).toBeGreaterThan(initial[0].x);
+  expect(duringDrag[1].x - initial[1].x).toBeCloseTo(duringDrag[0].x - initial[0].x);
+  expect(duringDrag[1].y - initial[1].y).toBeCloseTo(duringDrag[0].y - initial[0].y);
+  expect(duringDrag[2]).toEqual(initial[2]);
+  await page.mouse.up();
+  const moved = await markerPositions();
+  await expect(title).toHaveText("Ausgewählt: 2 Elemente");
+  expect(moved).toEqual(duringDrag);
+
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  const nudged = await markerPositions();
+  expect(nudged[0].x).toBeGreaterThan(moved[0].x);
+  expect(nudged[1].x - moved[1].x).toBeCloseTo(nudged[0].x - moved[0].x);
+  expect(nudged[2]).toEqual(initial[2]);
+
+  await page.keyboard.press("Delete");
+  expect(await markerPositions()).toEqual([initial[2]]);
+  await page.locator("#undo").click();
+  expect(await markerPositions()).toEqual(nudged);
+  await page.locator("#undo").click();
+  expect(await markerPositions()).toEqual(moved);
+  await page.locator("#undo").click();
+  expect(await markerPositions()).toEqual(initial);
+  await expect(page.locator("#undo")).toBeDisabled();
+
+  const selectAll = await page.evaluate(() => navigator.userAgent.includes("Mac") ? "Meta+a" : "Control+a");
+  await page.keyboard.press(selectAll);
+  await expect(title).toHaveText("Ausgewählt: 3 Elemente");
+  await expect(page.locator("#undo")).toBeDisabled();
+  await page.keyboard.press("Delete");
+  expect(await markerPositions()).toEqual([]);
+  await page.locator("#undo").click();
+  expect(await markerPositions()).toEqual(initial);
+});

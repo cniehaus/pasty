@@ -91,7 +91,7 @@ interface Doc {
   /** Orientation `image` was made for (JSON of the matrix). */
   imageKey: string;
   history: History<readonly Annotation[]>;
-  selectedId: string | null;
+  selectedIds: Set<string>;
   thumb: string;
 }
 
@@ -116,7 +116,7 @@ const TOOL_NAMES: Record<Tool, string> = {
 };
 
 const TOOL_HINTS: Record<Tool, string> = {
-  select: "Element anklicken, um es zu verschieben oder zu ändern. Rahmen und betonte Bereiche lassen sich auf der ganzen Fläche greifen.",
+  select: "Element anklicken, um es zu verschieben oder zu ändern. Mit Strg oder ⌘ einzelne Elemente zur Auswahl hinzufügen. Mit Strg+A oder ⌘A alle auswählen.",
   marker: "Klicken setzt die nächste Nummer. Ziehen setzt sie mit Zeigerlinie.",
   text: "Klicken und tippen. Esc übernimmt den Text, Doppelklick bearbeitet ihn.",
   arrow: "Ziehen zeichnet einen Pfeil. Die Endpunkte lassen sich danach einzeln verschieben.",
@@ -174,7 +174,8 @@ function annotations(): readonly Annotation[] {
 }
 
 function selected(): Annotation | undefined {
-  return annotations().find((a) => a.id === doc?.selectedId);
+  const ids = doc?.selectedIds;
+  if (ids?.size === 1) return annotations().find((a) => ids.has(a.id));
 }
 
 /** The whole image, in image pixels. */
@@ -253,14 +254,26 @@ function update(id: string, change: Partial<Annotation> | Partial<Style>) {
 
 function refresh() {
   syncOrientation();
-  if (doc && doc.selectedId && !selected()) doc.selectedId = null;
-  canvas?.render(annotations(), doc?.selectedId ?? null, editing?.isNew ? undefined : editing?.draft.id);
+  if (doc) {
+    const ids = new Set(annotations().map((a) => a.id));
+    for (const id of doc.selectedIds) if (!ids.has(id)) doc.selectedIds.delete(id);
+  }
+  canvas?.render(annotations(), doc?.selectedIds, editing?.isNew ? undefined : editing?.draft.id);
   updatePanels();
 }
 
-function select(id: string | null) {
+function select(id: string | null, toggle = false) {
   if (!doc) return;
-  doc.selectedId = id;
+  if (toggle && id) {
+    if (!doc.selectedIds.delete(id)) doc.selectedIds.add(id);
+  } else {
+    doc.selectedIds = new Set(id ? [id] : []);
+  }
+  refreshSelection();
+}
+
+function refreshSelection() {
+  lastNudge = null;
   const a = selected();
   if (a) style = { ...style, ...styleFor(a.kind, a as Partial<Style>) };
   if (a?.kind === "marker") style = { ...style, markerKind: markerKindOf(a.label) };
@@ -275,7 +288,7 @@ function setTool(next: Tool) {
   // The panel shows the selection's settings; a different tool should show
   // its own, so the selection ends (except for "select" or the same kind).
   const sel = selected();
-  if (doc && sel && next !== "select" && sel.kind !== next) doc.selectedId = null;
+  if (doc && next !== "select" && sel?.kind !== next) doc.selectedIds.clear();
   tool = next;
   stageEl.className = `tool-${tool}`;
   if (canvas) canvas.tool = tool;
@@ -288,7 +301,7 @@ function setTool(next: Tool) {
 
 function startCrop(returnTo: Tool) {
   if (!canvas || !doc) return;
-  doc.selectedId = null;
+  doc.selectedIds.clear();
   const existing = cropOf(annotations());
   const full = imageArea();
   const initial = existing ? { x: existing.x, y: existing.y, width: existing.width, height: existing.height } : full;
@@ -488,18 +501,19 @@ function updateDraftFactory() {
 
 /** Kind whose options the panel shows: the selection, else the tool. */
 function contextKind(): Kind | "none" {
+  if ((doc?.selectedIds.size ?? 0) > 1) return "none";
   return selected()?.kind ?? (tool === "select" ? "none" : tool);
 }
 
 function deleteSelected() {
-  if (!doc?.selectedId) return;
-  const id = doc.selectedId;
-  commit(annotations().filter((a) => a.id !== id));
+  const ids = doc?.selectedIds;
+  if (ids?.size) commit(annotations().filter((a) => !ids.has(a.id)));
 }
 
 function undo() {
   if (!doc) return;
   finishEditing();
+  lastNudge = null;
   doc.history.undo();
   refresh();
   scheduleSave();
@@ -508,6 +522,7 @@ function undo() {
 function redo() {
   if (!doc) return;
   finishEditing();
+  lastNudge = null;
   doc.history.redo();
   refresh();
   scheduleSave();
@@ -537,7 +552,7 @@ async function loadDoc(id: number): Promise<Doc> {
     image: orientedPicture(image, matrix),
     imageKey: JSON.stringify(matrix),
     history: new History<readonly Annotation[]>(saved),
-    selectedId: null,
+    selectedIds: new Set(),
     thumb: image.src,
   };
 }
@@ -770,7 +785,7 @@ function onBackgroundClick(p: Point) {
       { kind: "marker", id: newId(), x: p.x, y: p.y, color, size, label: nextMarkerLabel(annotations(), style.markerKind) },
     ]);
   } else if (tool === "text") {
-    if (doc?.selectedId) select(null);
+    if (doc?.selectedIds.size) select(null);
     startEditing(
       {
         kind: "text",
@@ -791,7 +806,7 @@ function onBackgroundClick(p: Point) {
     void placeStamp(p);
   } else if (tool === "magnifier" && doc && canvas) {
     const id = newId();
-    doc.selectedId = id;
+    doc.selectedIds = new Set([id]);
     commit([
       ...annotations(),
       {
@@ -814,7 +829,7 @@ function onBackgroundClick(p: Point) {
 
 function onDraw(annotation: Annotation) {
   // Markers are placed in series; keep them unselected like plain clicks.
-  if (annotation.kind !== "marker" && doc) doc.selectedId = annotation.id;
+  if (annotation.kind !== "marker" && doc) doc.selectedIds = new Set([annotation.id]);
   commit([...annotations(), annotation]);
 }
 
@@ -824,31 +839,31 @@ const ARROW_STEPS: Record<string, [number, number]> = {
   arrowup: [0, -1],
   arrowdown: [0, 1],
 };
-/** Element and time of the last arrow-key nudge: a series is one undo step. */
-let lastNudge: { id: string; time: number } | null = null;
+/** Arrow-key nudges in quick succession share one undo step. */
+let lastNudge: { snapshot: readonly Annotation[]; time: number } | null = null;
 
-/** Moves the selected element by one point (Shift: ten) with the arrow keys. */
+/** Moves the selection by one point (Shift: ten) with the arrow keys. */
 function nudgeSelected(key: string, far: boolean): boolean {
-  const a = selected();
+  const ids = doc?.selectedIds;
   const step = ARROW_STEPS[key];
-  if (!doc || !canvas || !a || !step || a.kind === "crop") return false;
+  if (!doc || !canvas || !ids?.size || !step) return false;
   const distance = (far ? 10 : 1) * canvas.pixelRatio;
   const next = fitMagnifiers(
-    annotations().map((x) => (x.id === a.id ? translate(x, step[0] * distance, step[1] * distance) : x)),
+    annotations().map((x) => (ids.has(x.id) ? translate(x, step[0] * distance, step[1] * distance) : x)),
     imageArea(),
   );
   const now = Date.now();
-  if (lastNudge?.id === a.id && now - lastNudge.time < 1000 && doc.history.canUndo) doc.history.amend(next);
+  if (lastNudge?.snapshot === doc.history.present && now - lastNudge.time < 1000 && doc.history.canUndo) doc.history.amend(next);
   else doc.history.push(next);
-  lastNudge = { id: a.id, time: now };
+  lastNudge = { snapshot: next, time: now };
   refresh();
   scheduleSave();
   return true;
 }
 
-function onTranslate(id: string, dx: number, dy: number) {
+function onTranslate(ids: ReadonlySet<string>, dx: number, dy: number) {
   if (dx === 0 && dy === 0) return;
-  commit(annotations().map((a) => (a.id === id ? translate(a, dx, dy) : a)));
+  commit(annotations().map((a) => (ids.has(a.id) ? translate(a, dx, dy) : a)));
 }
 
 function onEditText(id: string) {
@@ -983,7 +998,7 @@ function finishEditing() {
   const text = textarea.value.replace(/\s+$/, "");
   if (isNew) {
     if (text && doc) {
-      doc.selectedId = draft.id;
+      doc.selectedIds = new Set([draft.id]);
       commit([...annotations(), { ...draft, text }]);
     } else {
       refresh();
@@ -1128,7 +1143,7 @@ async function renderDocPng(d: Doc): Promise<Uint8Array> {
   });
   try {
     off.fit(400, 300);
-    off.render(annotations, null);
+    off.render(annotations);
     return new Uint8Array(await (await off.exportPng()).arrayBuffer());
   } finally {
     off.destroy();
@@ -1441,12 +1456,20 @@ function updatePanels() {
   });
 
   const sel = selected();
-  $("#props-title").textContent = sel ? `Ausgewählt: ${TOOL_NAMES[sel.kind as Tool]}` : TOOL_NAMES[tool];
-  $("#props-hint").textContent = sel
-    ? "Änderungen gelten für das ausgewählte Element. Pfeiltasten verschieben es (mit ⇧ weiter), Entf löscht es, Esc hebt die Auswahl auf."
-    : TOOL_HINTS[tool];
+  const count = doc?.selectedIds.size ?? 0;
+  let title = TOOL_NAMES[tool];
+  let hint = TOOL_HINTS[tool];
+  if (count > 1) {
+    title = `Ausgewählt: ${count} Elemente`;
+    hint = "Ziehen oder Pfeiltasten verschieben die Auswahl. Entf löscht sie, Esc hebt sie auf.";
+  } else if (sel) {
+    title = `Ausgewählt: ${TOOL_NAMES[sel.kind as Tool]}`;
+    hint = "Änderungen gelten für das ausgewählte Element. Pfeiltasten verschieben es (mit ⇧ weiter), Entf löscht es, Esc hebt die Auswahl auf.";
+  }
+  $("#props-title").textContent = title;
+  $("#props-hint").textContent = hint;
   $("#size-label").textContent = (kind !== "none" && SIZE_LABELS[kind]) || "Größe";
-  $("#delete").hidden = !sel;
+  $("#delete").hidden = count === 0;
 
   $<HTMLButtonElement>("#undo").disabled = !doc?.history.canUndo;
   $<HTMLButtonElement>("#redo").disabled = !doc?.history.canRedo;
@@ -1519,7 +1542,11 @@ window.addEventListener("keydown", (e) => {
     zoomTo(1);
     return;
   }
-  if (mod && key === "z") {
+  if (mod && key === "a" && !e.shiftKey && !e.altKey && doc && !cropping) {
+    e.preventDefault();
+    doc.selectedIds = new Set(annotations().filter((a) => a.kind !== "crop" && a.kind !== "orient").map((a) => a.id));
+    refreshSelection();
+  } else if (mod && key === "z") {
     e.preventDefault();
     if (e.shiftKey) redo();
     else undo();
@@ -1553,8 +1580,9 @@ window.addEventListener("keydown", (e) => {
     select(null);
   } else if (TOOL_KEYS[key]) {
     setTool(TOOL_KEYS[key]);
-  } else if (key === "enter" && selected()?.kind === "text") {
-    onEditText(doc!.selectedId!);
+  } else if (key === "enter") {
+    const a = selected();
+    if (a?.kind === "text") onEditText(a.id);
   }
 });
 

@@ -306,14 +306,55 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<()> {
             None::<&str>,
         )?)?;
     }
+    if let Some(edit_menu) = menu
+        .items()?
+        .into_iter()
+        .filter_map(|item| item.as_submenu().cloned())
+        .find(|submenu| submenu.text().is_ok_and(|text| text == "Edit"))
+    {
+        // AppKit would consume ⌘A before the editor can select annotations.
+        if let Some(select_all) = edit_menu.items()?.last() {
+            edit_menu.remove(select_all)?;
+            edit_menu.append(&MenuItem::with_id(
+                app,
+                "app-select-all",
+                "Alles auswählen",
+                true,
+                Some("CmdOrCtrl+A"),
+            )?)?;
+        }
+    }
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| match event.id().as_ref() {
         "app-settings" => settings::show(app),
+        "app-select-all" => select_all(app),
         "app-close-windows" => dock::close_windows(app),
         "app-quit" => app.exit(0),
         _ => {}
     });
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn select_all(app: &AppHandle) {
+    if let Some(editor) = app.get_webview_window("editor")
+        && editor.is_focused().unwrap_or(false)
+    {
+        // Use the same handler as on Windows and leave text selection to
+        // WebKit when the editor does not consume the shortcut.
+        let _ = editor.eval(
+            r#"if ((document.activeElement ?? document).dispatchEvent(new KeyboardEvent("keydown", {
+                key: "a", metaKey: true, bubbles: true, cancelable: true
+            }))) document.execCommand("selectAll");"#,
+        );
+        return;
+    }
+    let _ = app.run_on_main_thread(|| {
+        let mtm = objc2::MainThreadMarker::new().expect("running on the main thread");
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        // SAFETY: selectAll: is the standard responder-chain action.
+        unsafe { app.sendAction_to_from(objc2::sel!(selectAll:), None, None) };
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

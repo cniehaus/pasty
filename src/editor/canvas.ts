@@ -67,8 +67,8 @@ export type DraftFactory = (start: Point, end: Point) => Annotation | null;
 export interface CanvasCallbacks {
   /** Click on the image outside any annotation (image coordinates). */
   onBackgroundClick(point: Point): void;
-  onSelect(id: string): void;
-  onTranslate(id: string, dx: number, dy: number): void;
+  onSelect(id: string, toggle: boolean): void;
+  onTranslate(ids: ReadonlySet<string>, dx: number, dy: number): void;
   onUpdate(id: string, change: Partial<Annotation>): void;
   onEditText(id: string): void;
   /** A drag on the background produced a new annotation. */
@@ -207,13 +207,14 @@ export class AnnotationCanvas {
       if (isHandle(e.target)) return;
       const id = annotationId(e.target);
       if (id) {
-        callbacks.onSelect(id);
+        callbacks.onSelect(id, e.evt instanceof MouseEvent && (e.evt.ctrlKey || e.evt.metaKey));
       } else {
         const p = this.stage.getRelativePointerPosition();
         if (p) callbacks.onBackgroundClick(p);
       }
     });
     this.stage.on("dblclick dbltap", (e) => {
+      if (e.evt instanceof MouseEvent && (e.evt.ctrlKey || e.evt.metaKey)) return;
       const id = annotationId(e.target);
       if (id) callbacks.onEditText(id);
     });
@@ -312,10 +313,10 @@ export class AnnotationCanvas {
     this.stage.position({ x: m - r.x * this.scale, y: m - r.y * this.scale });
   }
 
-  render(annotations: readonly Annotation[], selectedId: string | null, hiddenId?: string): void {
+  render(annotations: readonly Annotation[], selectedIds?: ReadonlySet<string>, hiddenId?: string): void {
     this.hideContour();
     this.transformer.nodes([]);
-    this.uiLayer.find(".handle").forEach((n) => n.destroy());
+    this.uiLayer.find(".handle, .selection-outline").forEach((n) => n.destroy());
     // Nodes are recreated, so a pending mouseleave would never fire.
     this.stage.container().style.cursor = "";
     this.redactGroup.destroyChildren();
@@ -329,6 +330,7 @@ export class AnnotationCanvas {
     if (blur) this.blurNode.image(this.blurredBase());
     this.blurNode.visible(blur);
 
+    const selectedNodes = new Map<string, { node: Konva.Group; origin: Point }>();
     for (const a of annotations) {
       if (a.id === hiddenId || a.kind === "crop" || a.kind === "orient") continue;
       const node = this.createNode(a);
@@ -337,7 +339,19 @@ export class AnnotationCanvas {
       node.on("mouseenter", () => (this.stage.container().style.cursor = "move"));
       node.on("mouseleave", () => (this.stage.container().style.cursor = ""));
       const origin = { x: node.x(), y: node.y() };
-      node.on("dragend", () => this.callbacks.onTranslate(a.id, node.x() - origin.x, node.y() - origin.y));
+      node.on("dragmove", () => {
+        if (!selectedNodes.has(a.id)) return;
+        const dx = node.x() - origin.x;
+        const dy = node.y() - origin.y;
+        for (const [id, other] of selectedNodes) {
+          if (id === a.id) continue;
+          other.node.position({ x: other.origin.x + dx, y: other.origin.y + dy });
+        }
+      });
+      node.on("dragend", () => {
+        const ids = selectedNodes.has(a.id) ? new Set(selectedNodes.keys()) : new Set([a.id]);
+        this.callbacks.onTranslate(ids, node.x() - origin.x, node.y() - origin.y);
+      });
       // Areas don't catch clicks of other tools, so one can draw over them.
       if (AREA_KINDS.includes(a.kind)) node.listening(this.tool === "select" || this.tool === a.kind);
       let target = this.annotationGroup;
@@ -352,9 +366,13 @@ export class AnnotationCanvas {
       }
       if (a.kind === "spotlight") {
         this.spotlights.push({ node, spot: a });
-        node.on("dragmove transform", () => this.dimLayer.batchDraw());
+        node.on("xChange yChange transform", () => this.dimLayer.batchDraw());
       }
-      if (a.id === selectedId) this.showSelection(a, node);
+      if (selectedIds?.has(a.id)) {
+        selectedNodes.set(a.id, { node, origin });
+        if (selectedIds.size === 1) this.showSelection(a, node);
+        else this.showSelectionOutline(a, node);
+      }
     }
     this.dimShape.visible(this.spotlights.length > 0);
     this.dimLayer.batchDraw();
@@ -793,7 +811,7 @@ export class AnnotationCanvas {
     // The lens shows the image around its current centre, also while dragging.
     const follow = () => zoomed.position({ x: -group.x() * m.zoom, y: -group.y() * m.zoom });
     follow();
-    group.on("dragmove", follow);
+    group.on("xChange yChange", follow);
     lens.add(zoomed);
 
     group.add(
@@ -846,7 +864,7 @@ export class AnnotationCanvas {
       height: r.height,
       crop: { x: r.x, y: r.y, width: r.width, height: r.height },
     });
-    group.on("dragmove", () =>
+    group.on("xChange yChange", () =>
       content.crop({ x: group.x(), y: group.y(), width: r.width, height: r.height }),
     );
     group.add(content);
@@ -1051,6 +1069,28 @@ export class AnnotationCanvas {
   }
 
   // --------------------------------------------------------- selection ---
+
+  private showSelectionOutline(a: Annotation, node: Konva.Group): void {
+    const bounds = a.kind === "magnifier"
+      ? { x: a.x - a.radius, y: a.y - a.radius, width: 2 * a.radius, height: 2 * a.radius }
+      : node.getClientRect({ relativeTo: this.stage });
+    const offset = { x: bounds.x - node.x() - 4, y: bounds.y - node.y() - 4 };
+    const outline = new Konva.Rect({
+      ...bounds,
+      width: bounds.width + 8,
+      height: bounds.height + 8,
+      name: "selection-outline",
+      stroke: SELECTION_COLOR,
+      strokeWidth: 1,
+      strokeScaleEnabled: false,
+      dash: [4, 4],
+      listening: false,
+    });
+    const follow = () => outline.position({ x: node.x() + offset.x, y: node.y() + offset.y });
+    follow();
+    this.uiLayer.add(outline);
+    node.on("xChange yChange", follow);
+  }
 
   private showSelection(a: Annotation, node: Konva.Group): void {
     switch (a.kind) {
