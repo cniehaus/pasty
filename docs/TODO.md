@@ -115,6 +115,14 @@ Stand: 05.12.2026 (Entwicklungsstand nach 0.1.27)
       Lupe, Miniaturleiste und asynchrones Speichern von Bausteinordnern.
 - [x] Rust-Regressionen für Fokuswechsel und Zwischenablage-Versionen beim
       Einfügen, YAML-Import und Speichern, Aufbewahrung und Kürzelerkennung.
+- [ ] **Wackelige Browser-Tests:** Bei `npx playwright test --repeat-each=4`
+      scheitern vereinzelt Tests in Chromium (zuletzt 5 von 936, darunter
+      `canvas.spec.ts`, `overlay.spec.ts`, `snippets.spec.ts`) mit
+      „Execution context was destroyed … navigation“. Der Lauf dauerte dabei
+      über 11 Minuten statt gut 2. Vermutung: Der Vite-Dev-Server bündelt
+      beim ersten Laden eines Pakets die Abhängigkeiten neu und lädt alle
+      offenen Seiten neu. Ursache bestätigen, dann z. B. `optimizeDeps`
+      in `vite.config.ts` vorbelegen.
 - [ ] Rückmeldung vom Mac-Tester (Aufnahme ab 0.1.3)
 - [ ] Windows-Tester: Kürzel beim Tippen (AltGr-@, `;e^`), Suchfenster, Einfügen, freie Tastenkürzel
 - [ ] Windows-Praxistest für Einfügen bei Fokuswechsel, abgelehnte Tastendrücke
