@@ -245,4 +245,76 @@ mod tests {
         assert_eq!(parse_anchor("a,2,3,4"), None);
         assert_eq!(parse_anchor("NaN,2,3,4"), None);
     }
+
+    #[test]
+    fn anchor_rejects_wrong_counts_and_infinite_values() {
+        assert_eq!(parse_anchor(""), None);
+        assert_eq!(parse_anchor("1,2,3,4,5"), None);
+        assert_eq!(parse_anchor("1,2,,4"), None);
+        assert_eq!(parse_anchor("inf,2,3,4"), None);
+        assert_eq!(parse_anchor("1,2,3,-inf"), None);
+    }
+
+    #[test]
+    fn anchor_accepts_negative_and_fractional_positions() {
+        // A button can lie partly outside the visible area when scrolled.
+        assert_eq!(
+            parse_anchor("-5.5,0,1e2,0.25"),
+            Some(Anchor {
+                x: -5.5,
+                y: 0.0,
+                width: 100.0,
+                height: 0.25
+            })
+        );
+    }
+
+    fn file_aged(dir: &Path, name: &str, age: Duration) -> PathBuf {
+        let path = dir.join(name);
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(SystemTime::now() - age).unwrap();
+        path
+    }
+
+    #[test]
+    fn removes_only_files_older_than_a_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = file_aged(dir.path(), "alt.png", KEEP_FILES + Duration::from_secs(60));
+        let fresh = file_aged(dir.path(), "neu.png", Duration::from_secs(60));
+        let almost = file_aged(dir.path(), "fast.png", KEEP_FILES - Duration::from_secs(60));
+        remove_old_files(dir.path());
+        assert!(!old.exists());
+        assert!(fresh.exists());
+        assert!(almost.exists());
+    }
+
+    #[test]
+    fn files_from_the_future_are_kept() {
+        // A clock set back must not delete what was just shared.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("zukunft.png");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(3600))
+            .unwrap();
+        remove_old_files(dir.path());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_missing_folder_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        remove_old_files(&dir.path().join("gibt-es-nicht"));
+    }
+
+    #[test]
+    fn old_subfolders_are_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("ordner");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::File::open(&sub)
+            .and_then(|f| f.set_modified(SystemTime::now() - KEEP_FILES * 2))
+            .ok();
+        remove_old_files(dir.path());
+        assert!(sub.exists());
+    }
 }

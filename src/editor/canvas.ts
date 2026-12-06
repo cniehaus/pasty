@@ -1297,11 +1297,6 @@ function paintSolidMasks(ctx: CanvasRenderingContext2D, solids: readonly Redacti
 }
 
 /**
- * Draws `source` blurred by roughly `radius` pixels: three box-blur passes
- * (close to a Gaussian) on a moderately downscaled copy. Done in JS because
- * WebKit ignores `ctx.filter`.
- */
-/**
  * Smaller copy (unchanged if `scale` ≥ 1). Halves step by step, which
  * looks much sharper than one big step.
  */
@@ -1322,6 +1317,11 @@ function downscale(source: HTMLCanvasElement, scale: number): HTMLCanvasElement 
   return current;
 }
 
+/**
+ * Draws `source` blurred by roughly `radius` pixels: three box-blur passes
+ * (close to a Gaussian) on a moderately downscaled copy. Done in JS because
+ * WebKit ignores `ctx.filter`.
+ */
 function drawBlurred(
   ctx: CanvasRenderingContext2D,
   source: Picture,

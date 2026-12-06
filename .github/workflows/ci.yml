@@ -67,3 +67,8 @@ jobs:
       - name: Tests
         working-directory: src-tauri
         run: cargo test
+
+      - name: Pasteboard tests (macOS)
+        if: runner.os == 'macOS'
+        working-directory: src-tauri
+        run: cargo test -- --ignored paste::clipboard

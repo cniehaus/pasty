@@ -436,3 +436,163 @@ pub async fn finish_selection(
     let image = capture::crop(&frozen.image, region)?;
     editor::open_capture(&app, &image)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::RgbaImage;
+
+    /// A monitor at (x, y) of width × height points, captured at `scale`.
+    fn snapshot(x: i32, y: i32, width: u32, height: u32, scale: u32) -> Snapshot {
+        Snapshot {
+            image: RgbaImage::new(width * scale, height * scale),
+            bounds: MonitorBounds {
+                x,
+                y,
+                width,
+                height,
+            },
+        }
+    }
+
+    fn window(id: u32, x: f64, y: f64, width: f64, height: f64) -> WindowInfo {
+        WindowInfo {
+            id,
+            app: "Mail".into(),
+            title: "Posteingang".into(),
+            x,
+            y,
+            width,
+            height,
+            own: false,
+        }
+    }
+
+    fn rect(r: &WindowRegion) -> (u32, u32, u32, u32) {
+        (r.x, r.y, r.width, r.height)
+    }
+
+    #[test]
+    fn a_window_on_a_standard_monitor_keeps_its_coordinates() {
+        let regions = window_regions(
+            &snapshot(0, 0, 1920, 1080, 1),
+            &[window(7, 100.0, 50.0, 800.0, 600.0)],
+        );
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].id, 7);
+        assert_eq!(rect(&regions[0]), (100, 50, 800, 600));
+    }
+
+    #[test]
+    fn retina_points_become_twice_as_many_pixels() {
+        let regions = window_regions(
+            &snapshot(0, 0, 1512, 982, 2),
+            &[window(1, 10.0, 20.0, 300.0, 200.0)],
+        );
+        assert_eq!(rect(&regions[0]), (20, 40, 600, 400));
+    }
+
+    #[test]
+    fn a_monitor_left_of_the_main_one_is_offset() {
+        // Second monitor at x = -1920: desktop coordinates are negative.
+        let regions = window_regions(
+            &snapshot(-1920, 0, 1920, 1080, 1),
+            &[window(1, -1800.0, 100.0, 400.0, 300.0)],
+        );
+        assert_eq!(rect(&regions[0]), (120, 100, 400, 300));
+    }
+
+    #[test]
+    fn a_monitor_above_with_retina_scaling() {
+        let regions = window_regions(
+            &snapshot(200, -900, 1440, 900, 2),
+            &[window(1, 300.0, -800.0, 100.0, 50.0)],
+        );
+        assert_eq!(rect(&regions[0]), (200, 200, 200, 100));
+    }
+
+    #[test]
+    fn windows_reaching_over_the_edge_are_clipped_to_the_image() {
+        let regions = window_regions(
+            &snapshot(0, 0, 1000, 800, 2),
+            &[
+                window(1, -50.0, -30.0, 200.0, 100.0),
+                window(2, 900.0, 700.0, 500.0, 500.0),
+                window(3, -10.0, -10.0, 2000.0, 2000.0),
+            ],
+        );
+        assert_eq!(rect(&regions[0]), (0, 0, 300, 140));
+        assert_eq!(rect(&regions[1]), (1800, 1400, 200, 200));
+        assert_eq!(rect(&regions[2]), (0, 0, 2000, 1600));
+    }
+
+    #[test]
+    fn windows_on_other_monitors_are_dropped() {
+        let regions = window_regions(
+            &snapshot(0, 0, 1920, 1080, 1),
+            &[
+                window(1, 1920.0, 0.0, 800.0, 600.0), // right neighbour
+                window(2, -800.0, 0.0, 800.0, 600.0), // left neighbour, touching
+                window(3, 0.0, 1080.0, 100.0, 100.0), // below
+                window(4, 10.0, 10.0, 0.0, 100.0),    // no width
+                window(5, 10.0, 10.0, 100.0, 100.0),  // the only one here
+            ],
+        );
+        assert_eq!(regions.iter().map(|r| r.id).collect::<Vec<_>>(), [5]);
+    }
+
+    #[test]
+    fn fractional_points_are_rounded_to_whole_pixels() {
+        let regions = window_regions(
+            &snapshot(0, 0, 1000, 1000, 2),
+            &[window(1, 10.25, 10.75, 100.5, 50.2)],
+        );
+        // x 20.5 → 21, right edge 221.5 → 222; y 21.5 → 22, bottom 121.9 → 122.
+        assert_eq!(rect(&regions[0]), (21, 22, 201, 100));
+    }
+
+    #[test]
+    fn a_sliver_thinner_than_one_pixel_is_dropped() {
+        let regions = window_regions(
+            &snapshot(0, 0, 1000, 1000, 1),
+            &[window(1, 999.8, 10.0, 50.0, 50.0)],
+        );
+        assert!(regions.is_empty());
+    }
+
+    #[test]
+    fn labels_combine_app_and_title_and_own_windows_are_marked() {
+        let mut untitled = window(1, 0.0, 0.0, 10.0, 10.0);
+        untitled.title.clear();
+        let mut own = window(2, 0.0, 0.0, 10.0, 10.0);
+        own.app = "Pasta".into();
+        own.title = "Editor".into();
+        own.own = true;
+        let regions = window_regions(
+            &snapshot(0, 0, 100, 100, 1),
+            &[untitled, own, window(3, 0.0, 0.0, 10.0, 10.0)],
+        );
+        assert_eq!(regions[0].label, "Mail");
+        assert!(!regions[0].own);
+        assert_eq!(regions[1].label, "Pasta – Editor");
+        assert!(regions[1].own);
+        assert_eq!(regions[2].label, "Mail – Posteingang");
+    }
+
+    #[test]
+    fn order_is_kept_so_the_frontmost_window_stays_first() {
+        let regions = window_regions(
+            &snapshot(0, 0, 100, 100, 1),
+            &[
+                window(9, 0.0, 0.0, 50.0, 50.0),
+                window(3, 0.0, 0.0, 90.0, 90.0),
+            ],
+        );
+        assert_eq!(regions.iter().map(|r| r.id).collect::<Vec<_>>(), [9, 3]);
+    }
+
+    #[test]
+    fn no_windows_no_regions() {
+        assert!(window_regions(&snapshot(0, 0, 100, 100, 1), &[]).is_empty());
+    }
+}

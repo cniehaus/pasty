@@ -146,4 +146,76 @@ mod tests {
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn percent_decode_passes_plain_text_and_multibyte_characters() {
+        assert_eq!(percent_decode("").unwrap(), "");
+        assert_eq!(percent_decode("Bild.png").unwrap(), "Bild.png");
+        // encodeURIComponent leaves these as they are.
+        assert_eq!(percent_decode("a-b_c.d!~*'()").unwrap(), "a-b_c.d!~*'()");
+        assert_eq!(percent_decode("%E2%82%AC%20%F0%9F%8D%9D").unwrap(), "€ 🍝");
+        assert_eq!(percent_decode("%c3%a4").unwrap(), "ä");
+        assert_eq!(percent_decode("100%25").unwrap(), "100%");
+    }
+
+    #[test]
+    fn percent_decode_rejects_broken_escapes() {
+        assert!(percent_decode("%").is_err());
+        assert!(percent_decode("abc%2").is_err());
+        assert!(percent_decode("%zz").is_err());
+        // Half a UTF-8 sequence.
+        assert!(percent_decode("%C3").is_err());
+        assert!(percent_decode("%FF%FE").is_err());
+    }
+
+    #[test]
+    fn unique_path_counts_past_taken_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("Anleitung 1.png");
+        for name in [
+            "Anleitung 1.png",
+            "Anleitung 1 (2).png",
+            "Anleitung 1 (3).png",
+        ] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        assert_eq!(unique_path(&first), dir.path().join("Anleitung 1 (4).png"));
+    }
+
+    #[test]
+    fn unique_path_fills_the_first_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("shot.png");
+        std::fs::write(&first, b"x").unwrap();
+        std::fs::write(dir.path().join("shot (3).png"), b"x").unwrap();
+        assert_eq!(unique_path(&first), dir.path().join("shot (2).png"));
+    }
+
+    #[test]
+    fn unique_path_without_extension_and_with_dots() {
+        let dir = tempfile::tempdir().unwrap();
+        let bare = dir.path().join("Notiz");
+        std::fs::write(&bare, b"x").unwrap();
+        assert_eq!(unique_path(&bare), dir.path().join("Notiz (2)"));
+
+        let dotted = dir.path().join("Stand 06.12.2026.png");
+        std::fs::write(&dotted, b"x").unwrap();
+        assert_eq!(
+            unique_path(&dotted),
+            dir.path().join("Stand 06.12.2026 (2).png")
+        );
+    }
+
+    #[test]
+    fn existing_files_filters_missing_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("da.png");
+        std::fs::write(&here, b"x").unwrap();
+        let gone = dir.path().join("weg.png");
+        let here = here.to_string_lossy().into_owned();
+        assert_eq!(
+            existing_files(vec![here.clone(), gone.to_string_lossy().into_owned()]),
+            [here]
+        );
+    }
 }

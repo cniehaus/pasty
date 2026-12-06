@@ -278,6 +278,11 @@ fn new_entry(kind: Kind, text: String) -> Entry {
 }
 
 fn add_image(app: &AppHandle, image: image::RgbaImage) {
+    let entry = image_entry(&image);
+    add(app, entry, Some(image));
+}
+
+fn image_entry(image: &image::RgbaImage) -> Entry {
     let mut entry = new_entry(Kind::Image, String::new());
     let mut hasher = DefaultHasher::new();
     // Same hash as the clipboard bytes of the same image.
@@ -285,7 +290,26 @@ fn add_image(app: &AppHandle, image: image::RgbaImage) {
     entry.hash = hasher.finish();
     entry.width = image.width();
     entry.height = image.height();
-    add(app, entry, Some(image));
+    entry
+}
+
+/// Moves an entry with the same content as `entry` to the top and gives it
+/// the new time (keeping its id, pin and image file). False if there is
+/// none, so `entry` is new.
+fn move_existing_to_top(entries: &mut Vec<Entry>, entry: &Entry) -> bool {
+    let Some(i) = entries.iter().position(|e| {
+        e.kind == entry.kind
+            && match e.kind {
+                Kind::Text => e.text == entry.text,
+                Kind::Image => e.hash == entry.hash,
+            }
+    }) else {
+        return false;
+    };
+    let mut existing = entries.remove(i);
+    existing.time = entry.time;
+    entries.insert(0, existing);
+    true
 }
 
 /// Adds an entry, or moves the same content copied before to the top
@@ -293,17 +317,7 @@ fn add_image(app: &AppHandle, image: image::RgbaImage) {
 fn add(app: &AppHandle, entry: Entry, image: Option<image::RgbaImage>) {
     let state = app.state::<HistoryState>();
     let mut entries = state.entries.lock().unwrap();
-    if let Some(i) = entries.iter().position(|e| {
-        e.kind == entry.kind
-            && match e.kind {
-                Kind::Text => e.text == entry.text,
-                Kind::Image => e.hash == entry.hash,
-            }
-    }) {
-        let mut existing = entries.remove(i);
-        existing.time = entry.time;
-        entries.insert(0, existing);
-    } else {
+    if !move_existing_to_top(&mut entries, &entry) {
         if let Some(image) = image {
             let path = match dir(app) {
                 Ok(d) => d.join(image_file(entry.id)),
@@ -500,6 +514,188 @@ mod tests {
         assert!(prune_index(path, &mut entries, 1, 200, false).unwrap());
         assert!(entries.is_empty());
         assert_eq!(fs::read_to_string(path.join(INDEX_FILE)).unwrap(), "[]");
+    }
+
+    fn text(id: u64, time: i64, text: &str, pinned: bool) -> Entry {
+        Entry {
+            id,
+            time,
+            pinned,
+            ..new_entry(Kind::Text, text.into())
+        }
+    }
+
+    fn ids(entries: &[Entry]) -> Vec<u64> {
+        entries.iter().map(|e| e.id).collect()
+    }
+
+    #[test]
+    fn pinned_entries_do_not_count_towards_the_maximum_and_never_expire() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries = vec![
+            text(1, 300, "a", true),
+            text(2, 290, "b", false),
+            text(3, 280, "c", true),
+            text(4, 270, "d", false),
+            text(5, 260, "e", false),
+            text(6, 1, "old pinned", true),
+        ];
+        prune(&mut entries, 100, 2, dir.path());
+        assert_eq!(ids(&entries), [1, 2, 3, 4, 6]);
+    }
+
+    #[test]
+    fn maximum_keeps_the_newest_in_list_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries: Vec<_> = (1..=5)
+            .map(|i| text(i, 1000 - i as i64, "x", false))
+            .collect();
+        prune(&mut entries, 0, 3, dir.path());
+        assert_eq!(ids(&entries), [1, 2, 3]);
+    }
+
+    #[test]
+    fn maximum_of_zero_keeps_only_pinned_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries = vec![text(1, 10, "a", false), text(2, 10, "b", true)];
+        prune(&mut entries, 0, 0, dir.path());
+        assert_eq!(ids(&entries), [2]);
+    }
+
+    #[test]
+    fn entries_exactly_at_the_cutoff_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries = vec![text(1, 100, "a", false), text(2, 99, "b", false)];
+        prune(&mut entries, 100, 200, dir.path());
+        assert_eq!(ids(&entries), [1]);
+    }
+
+    #[test]
+    fn an_expired_image_whose_file_is_already_gone_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries = vec![Entry {
+            id: 7,
+            time: 0,
+            ..new_entry(Kind::Image, String::new())
+        }];
+        prune(&mut entries, 1, 200, dir.path());
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn expired_text_entries_touch_no_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file named like an image of this id must survive: texts have none.
+        fs::write(dir.path().join(image_file(1)), b"x").unwrap();
+        let mut entries = vec![text(1, 0, "a", false)];
+        prune(&mut entries, 1, 200, dir.path());
+        assert!(entries.is_empty());
+        assert!(dir.path().join(image_file(1)).exists());
+    }
+
+    #[test]
+    fn save_unchanged_writes_the_index_even_without_removals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries = vec![text(1, 500, "a", false)];
+        assert!(!prune_index(dir.path(), &mut entries, 0, 200, true).unwrap());
+        let saved: Vec<Entry> =
+            serde_json::from_slice(&fs::read(dir.path().join(INDEX_FILE)).unwrap()).unwrap();
+        assert_eq!(ids(&saved), [1]);
+        assert!(!dir.path().join(INDEX_TEMP_FILE).exists());
+    }
+
+    #[test]
+    fn unchanged_index_is_not_written_without_save_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries = vec![text(1, 500, "a", false)];
+        assert!(!prune_index(dir.path(), &mut entries, 0, 200, false).unwrap());
+        assert!(!dir.path().join(INDEX_FILE).exists());
+    }
+
+    #[test]
+    fn copying_the_same_text_again_moves_it_to_the_top_with_its_pin_and_id() {
+        let mut entries = vec![
+            text(1, 300, "neu", false),
+            text(2, 200, "Hallo", true),
+            text(3, 100, "alt", false),
+        ];
+        let again = text(99, 400, "Hallo", false);
+        assert!(move_existing_to_top(&mut entries, &again));
+        assert_eq!(ids(&entries), [2, 1, 3]);
+        assert_eq!(entries[0].time, 400);
+        assert!(entries[0].pinned);
+    }
+
+    #[test]
+    fn different_or_differently_cased_text_is_a_new_entry() {
+        let mut entries = vec![text(1, 100, "Hallo", false)];
+        assert!(!move_existing_to_top(
+            &mut entries,
+            &text(2, 200, "hallo", false)
+        ));
+        assert!(!move_existing_to_top(
+            &mut entries,
+            &text(3, 200, "Hallo ", false)
+        ));
+        assert_eq!(ids(&entries), [1]);
+        assert_eq!(entries[0].time, 100);
+    }
+
+    #[test]
+    fn the_same_image_is_recognised_by_its_pixels() {
+        let red = image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255]));
+        let blue = image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 0, 255, 255]));
+        let first = Entry {
+            id: 1,
+            time: 100,
+            pinned: true,
+            ..image_entry(&red)
+        };
+        assert_eq!((first.width, first.height), (3, 2));
+        let mut entries = vec![text(5, 150, "", false), first];
+
+        assert!(!move_existing_to_top(&mut entries, &image_entry(&blue)));
+        let again = Entry {
+            time: 200,
+            ..image_entry(&red.clone())
+        };
+        assert!(move_existing_to_top(&mut entries, &again));
+        assert_eq!(ids(&entries), [1, 5]);
+        assert_eq!(entries[0].time, 200);
+        assert!(entries[0].pinned);
+    }
+
+    #[test]
+    fn a_text_and_an_image_are_never_merged() {
+        // An image entry has an empty text and a text entry hash 0: neither
+        // may match the other kind.
+        let mut entries = vec![Entry {
+            id: 1,
+            time: 1,
+            ..new_entry(Kind::Image, String::new())
+        }];
+        assert!(!move_existing_to_top(&mut entries, &text(2, 2, "", false)));
+        let mut entries = vec![text(1, 1, "x", false)];
+        let image = Entry {
+            hash: 0,
+            ..new_entry(Kind::Image, String::new())
+        };
+        assert!(!move_existing_to_top(&mut entries, &image));
+    }
+
+    #[test]
+    fn index_entries_from_older_versions_get_defaults() {
+        let json = r#"[{"id":1,"kind":"text","time":5},{"id":2,"kind":"image","time":6,"width":4,"height":3}]"#;
+        let entries: Vec<Entry> = serde_json::from_str(json).unwrap();
+        assert_eq!(entries[0].text, "");
+        assert!(!entries[0].pinned);
+        assert_eq!(entries[1].kind, Kind::Image);
+        assert_eq!((entries[1].width, entries[1].height), (4, 3));
+    }
+
+    #[test]
+    fn image_files_are_named_for_the_picker_protocol() {
+        assert_eq!(image_file(42), format!("{IMAGE_PREFIX}42.png"));
     }
 }
 

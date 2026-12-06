@@ -286,4 +286,117 @@ mod tests {
         assert!(store.get(&frozen_path(1)).is_none());
         assert!(store.take_frozen(0).is_none());
     }
+    fn screen(windows: Vec<WindowRegion>) -> FrozenScreen {
+        FrozenScreen {
+            image: RgbaImage::new(1, 1),
+            bounds: crate::capture::MonitorBounds {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            windows,
+        }
+    }
+
+    fn region(id: u32) -> WindowRegion {
+        WindowRegion {
+            id,
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+            label: format!("Fenster {id}"),
+            own: false,
+        }
+    }
+
+    #[test]
+    fn frozen_windows_are_per_monitor_and_empty_for_unknown_ones() {
+        let store = ImageStore::default();
+        store.set_frozen(
+            vec![screen(vec![region(1), region(2)]), screen(vec![])],
+            vec![vec![0], vec![1]],
+        );
+        let ids: Vec<u32> = store.frozen_windows(0).iter().map(|w| w.id).collect();
+        assert_eq!(ids, [1, 2]);
+        assert!(store.frozen_windows(1).is_empty());
+        assert!(store.frozen_windows(7).is_empty());
+    }
+
+    #[test]
+    fn a_new_selection_replaces_the_frozen_monitors_of_the_last_one() {
+        let store = ImageStore::default();
+        store.set_frozen(
+            vec![screen(vec![region(1)]), screen(vec![])],
+            vec![vec![0], vec![1]],
+        );
+        store.set_frozen(vec![screen(vec![region(9)])], vec![vec![5]]);
+        assert_eq!(store.get(&frozen_path(0)).as_deref(), Some(&vec![5]));
+        assert!(store.get(&frozen_path(1)).is_none());
+        assert_eq!(store.frozen_windows(0)[0].id, 9);
+    }
+
+    #[test]
+    fn clearing_frozen_monitors_keeps_captures() {
+        let store = ImageStore::default();
+        let id = store.add_capture(vec![7]);
+        store.set_frozen(vec![screen(vec![])], vec![vec![0]]);
+        assert_eq!(store.clear_frozen().len(), 1);
+        assert!(store.get(&frozen_path(0)).is_none());
+        assert_eq!(store.get(&capture_path(id)).as_deref(), Some(&vec![7]));
+        assert!(store.clear_frozen().is_empty());
+    }
+
+    #[test]
+    fn annotations_are_kept_per_capture_and_removed_with_it() {
+        let store = ImageStore::default();
+        let a = store.add_capture(vec![1]);
+        let b = store.add_capture(vec![2]);
+        store.set_annotations(a, "[1]".into());
+        store.set_annotations(b, "[2]".into());
+        store.set_annotations(a, "[1,1]".into());
+        assert_eq!(store.annotations(a).as_deref(), Some("[1,1]"));
+        assert_eq!(store.annotations(b).as_deref(), Some("[2]"));
+
+        store.remove_capture(a);
+        assert!(store.annotations(a).is_none());
+        assert_eq!(store.captures(), [b]);
+        // A late save for the removed capture is dropped.
+        store.set_annotations(a, "[late]".into());
+        assert!(store.annotations(a).is_none());
+    }
+
+    #[test]
+    fn removing_an_unknown_capture_changes_nothing() {
+        let store = ImageStore::default();
+        let a = store.add_capture(vec![1]);
+        store.remove_capture(a + 100);
+        assert_eq!(store.captures(), [a]);
+        assert!(store.get(&capture_path(a)).is_some());
+    }
+
+    #[test]
+    fn ids_are_not_reused_after_removal() {
+        let store = ImageStore::default();
+        let a = store.add_capture(vec![1]);
+        store.remove_capture(a);
+        let b = store.add_capture(vec![2]);
+        assert!(b > a);
+    }
+
+    #[test]
+    fn an_empty_order_keeps_the_strip() {
+        let store = ImageStore::default();
+        let ids: Vec<u32> = (0..3).map(|i| store.add_capture(vec![i])).collect();
+        store.reorder_captures(&[]);
+        assert_eq!(store.captures(), ids);
+    }
+
+    #[test]
+    fn served_paths() {
+        assert_eq!(frozen_path(0), "frozen-0.png");
+        assert_eq!(capture_path(12), "capture-12.png");
+        assert!(ImageStore::default().get(&capture_path(1)).is_none());
+    }
 }

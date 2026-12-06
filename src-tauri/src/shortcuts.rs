@@ -106,6 +106,15 @@ impl Shortcuts {
         }
     }
 
+    /// Another action that already uses `shortcut` (compared as parsed
+    /// shortcuts, so "Ctrl+Shift+A" equals "shift+ctrl+KeyA").
+    fn used_by_other(&self, action: Action, shortcut: &Shortcut) -> Option<Action> {
+        Action::ALL
+            .into_iter()
+            .filter(|a| *a != action)
+            .find(|other| parse(self.get(*other)).is_ok_and(|s| s == *shortcut))
+    }
+
     fn set(&mut self, action: Action, accelerator: String) {
         match action {
             Action::Capture => self.capture = accelerator,
@@ -217,13 +226,11 @@ pub fn set_shortcut(app: AppHandle, action: Action, accelerator: String) -> Resu
     let accelerator = accelerator.trim().to_string();
     if !accelerator.is_empty() {
         let new = parse(&accelerator)?;
-        for other in Action::ALL.into_iter().filter(|a| *a != action) {
-            if parse(settings.shortcuts.get(other)).is_ok_and(|s| s == new) {
-                return Err(format!(
-                    "Dieses Kürzel ist schon für „{}“ eingestellt.",
-                    other.title()
-                ));
-            }
+        if let Some(other) = settings.shortcuts.used_by_other(action, &new) {
+            return Err(format!(
+                "Dieses Kürzel ist schon für „{}“ eingestellt.",
+                other.title()
+            ));
         }
     }
     let previous = settings.shortcuts.clone();
@@ -342,5 +349,128 @@ mod tests {
             assert!(accelerator.is_empty() || parse(accelerator).is_ok());
         }
         assert!(parse("Ctrl+Alt+Space").is_ok());
+    }
+
+    #[test]
+    fn enabled_defaults_are_distinct() {
+        let d = Shortcuts::default();
+        let parsed: Vec<_> = Action::ALL
+            .into_iter()
+            .map(|a| d.get(a))
+            .filter(|a| !a.is_empty())
+            .map(|a| parse(a).unwrap())
+            .collect();
+        for (i, a) in parsed.iter().enumerate() {
+            assert!(!parsed[i + 1..].contains(a), "{a:?} used twice");
+        }
+        // Capture, full screen, last region and picker are on by default.
+        assert_eq!(parsed.len(), 4);
+    }
+
+    #[test]
+    fn parse_accepts_common_accelerators() {
+        for accelerator in [
+            "CmdOrCtrl+Shift+2",
+            "CmdOrCtrl+Alt+Shift+2",
+            "Ctrl+Alt+Space",
+            "Alt+KeyK",
+            "Shift+F5",
+            "CmdOrCtrl+Shift+Period",
+            "Super+Digit1",
+        ] {
+            assert!(parse(accelerator).is_ok(), "{accelerator}");
+        }
+    }
+
+    #[test]
+    fn parse_rejects_garbage_with_a_german_message() {
+        for accelerator in ["", "+", "Ctrl+", "Ctrl+Shift+NoSuchKey", "Hyper+Q+Q"] {
+            let error = parse(accelerator).unwrap_err();
+            assert!(
+                error.contains("kein gültiges Tastenkürzel"),
+                "{accelerator}"
+            );
+        }
+    }
+
+    #[test]
+    fn same_shortcut_with_different_spelling_is_one_shortcut() {
+        assert_eq!(
+            parse("Ctrl+Shift+KeyA").unwrap(),
+            parse("shift+ctrl+a").unwrap()
+        );
+    }
+
+    #[test]
+    fn a_shortcut_used_by_another_action_is_found() {
+        let d = Shortcuts::default();
+        let capture = parse(&d.capture).unwrap();
+        assert_eq!(
+            d.used_by_other(Action::FullScreen, &capture),
+            Some(Action::Capture)
+        );
+        // Keeping the action's own shortcut is no conflict.
+        assert_eq!(d.used_by_other(Action::Capture, &capture), None);
+        assert_eq!(
+            d.used_by_other(Action::History, &parse("Alt+KeyQ").unwrap()),
+            None
+        );
+        // Switched-off shortcuts never conflict.
+        let mut all_off = Shortcuts::default();
+        for action in Action::ALL {
+            all_off.set(action, String::new());
+        }
+        assert_eq!(all_off.used_by_other(Action::Emoji, &capture), None);
+    }
+
+    #[test]
+    fn set_and_get_address_the_same_field() {
+        let mut s = Shortcuts::default();
+        for (i, action) in Action::ALL.into_iter().enumerate() {
+            s.set(action, format!("Alt+F{}", i + 1));
+        }
+        for (i, action) in Action::ALL.into_iter().enumerate() {
+            assert_eq!(s.get(action), format!("Alt+F{}", i + 1));
+        }
+    }
+
+    #[test]
+    fn missing_shortcuts_in_settings_get_their_defaults() {
+        let s: Shortcuts = serde_json::from_str(r#"{"capture":"Alt+KeyC"}"#).unwrap();
+        assert_eq!(s.capture, "Alt+KeyC");
+        assert_eq!(s.full_screen, Shortcuts::default().full_screen);
+        assert_eq!(s.history, "");
+        let action: Action = serde_json::from_str(r#""lastRegion""#).unwrap();
+        assert_eq!(action, Action::LastRegion);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn display_on_macos_uses_symbols_without_separators() {
+        assert_eq!(display("CmdOrCtrl+Shift+Digit2"), "⌘⇧2");
+        assert_eq!(display("CmdOrCtrl+Alt+Shift+2"), "⌘⌥⇧2");
+        assert_eq!(display("Ctrl+Alt+Space"), "⌃⌥Leertaste");
+        assert_eq!(display("Super+KeyK"), "⌘K");
+        assert_eq!(display("Option+Comma"), "⌥,");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn display_elsewhere_uses_german_names_joined_by_plus() {
+        assert_eq!(display("CmdOrCtrl+Shift+Digit2"), "Strg+Umschalt+2");
+        assert_eq!(display("CmdOrCtrl+Alt+Shift+2"), "Strg+Alt+Umschalt+2");
+        assert_eq!(display("Ctrl+Alt+Space"), "Strg+Alt+Leertaste");
+        assert_eq!(display("Super+KeyK"), "Win+K");
+        assert_eq!(display("Alt+Comma"), "Alt+,");
+    }
+
+    #[test]
+    fn display_keys_are_upper_case_and_function_keys_stay() {
+        assert!(display("alt+keyk").ends_with('K'));
+        assert!(display("Shift+F12").ends_with("F12"));
+        assert!(display("Ctrl+Minus").ends_with('-'));
+        assert!(display("Ctrl+Slash").ends_with('/'));
+        assert!(display("Ctrl+Semicolon").ends_with(';'));
+        assert!(display(" CmdOrCtrl + Shift + Digit3 ").ends_with('3'));
     }
 }

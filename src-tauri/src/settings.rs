@@ -176,3 +176,87 @@ pub fn show(app: &AppHandle) {
 pub async fn show_settings(app: AppHandle) {
     show(&app);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_defaults(s: &Settings) {
+        assert_eq!(s.shared_folder, "");
+        assert!(s.stats_enabled);
+        assert!(s.expand_enabled);
+        assert!(s.history_enabled);
+        assert_eq!(s.history_days, 7);
+        assert_eq!(s.history_max, 200);
+        assert!(s.history_excluded.is_empty());
+        assert!(s.taken_shortcuts.is_empty());
+        assert!(!s.welcome_shown);
+        assert!(!s.debug_mode);
+        assert_eq!(s.copy_max_size, 0);
+        assert_eq!(s.shortcuts.capture, "CmdOrCtrl+Shift+2");
+    }
+
+    #[test]
+    fn default_settings() {
+        assert_defaults(&Settings::default());
+    }
+
+    #[test]
+    fn an_empty_settings_file_gives_the_defaults() {
+        assert_defaults(&serde_json::from_str::<Settings>("{}").unwrap());
+    }
+
+    #[test]
+    fn settings_of_an_older_version_keep_their_values_and_get_new_defaults() {
+        // As written before the history, copy size and debug options existed.
+        let old = r#"{
+            "sharedFolder": "/Volumes/Schule/Bausteine",
+            "statsEnabled": false,
+            "takenShortcuts": ["⌘⇧2 (Bereich aufnehmen)"],
+            "welcomeShown": true,
+            "shortcuts": { "capture": "Alt+KeyC" },
+            "unknownOldKey": 1
+        }"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.shared_folder, "/Volumes/Schule/Bausteine");
+        assert!(!s.stats_enabled);
+        assert!(s.welcome_shown);
+        assert_eq!(s.taken_shortcuts.len(), 1);
+        assert_eq!(s.shortcuts.capture, "Alt+KeyC");
+        assert_eq!(s.shortcuts.full_screen, "CmdOrCtrl+Shift+1");
+        assert!(s.expand_enabled);
+        assert!(s.history_enabled);
+        assert_eq!(s.history_days, 7);
+        assert_eq!(s.history_max, 200);
+        assert_eq!(s.copy_max_size, 0);
+    }
+
+    #[test]
+    fn settings_round_trip_in_camel_case() {
+        let s = Settings {
+            history_days: 30,
+            history_max: 50,
+            copy_max_size: -1,
+            debug_mode: true,
+            expand_enabled: false,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["historyDays"], 30);
+        assert_eq!(json["copyMaxSize"], -1);
+        assert_eq!(json["expandEnabled"], false);
+        let back: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(back.history_days, 30);
+        assert_eq!(back.history_max, 50);
+        assert_eq!(back.copy_max_size, -1);
+        assert!(back.debug_mode);
+        assert!(!back.expand_enabled);
+    }
+
+    #[test]
+    fn a_broken_settings_file_is_an_error_not_a_partial_result() {
+        // `load` falls back to the defaults in that case.
+        assert!(serde_json::from_str::<Settings>(r#"{"historyDays": "sieben"}"#).is_err());
+        assert!(serde_json::from_str::<Settings>("not json").is_err());
+    }
+}

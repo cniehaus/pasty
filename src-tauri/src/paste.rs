@@ -268,6 +268,16 @@ mod tests {
         deny_keys: bool,
         switch_on_write: bool,
         on_wait: fn(&mut Self, Duration),
+        /// Accessibility permission missing.
+        no_permission: bool,
+        /// Someone copies while Pasta brings the target to the front.
+        copy_while_activating: bool,
+        /// The native write sees a newer clipboard and refuses.
+        refuse_temporary: bool,
+        /// Someone copies right after Pasta's own write.
+        copy_after_write: bool,
+        fail_restore: bool,
+        waits: Vec<Duration>,
     }
 
     impl<'a> MockPaste<'a> {
@@ -281,6 +291,12 @@ mod tests {
                 deny_keys: false,
                 switch_on_write: false,
                 on_wait: |_, _| {},
+                no_permission: false,
+                copy_while_activating: false,
+                refuse_temporary: false,
+                copy_after_write: false,
+                fail_restore: false,
+                waits: Vec::new(),
             }
         }
 
@@ -310,6 +326,12 @@ mod tests {
             self.revision
         }
         fn ready_target(&mut self, target: Option<u8>) -> Result<u8, Fallback> {
+            if self.copy_while_activating {
+                self.copy("copied meanwhile");
+            }
+            if self.no_permission {
+                return Err(Fallback::Permission);
+            }
             target
                 .filter(|&target| self.is_frontmost(target))
                 .ok_or(Fallback::Focus)
@@ -320,18 +342,27 @@ mod tests {
             expected: isize,
         ) -> Result<Option<(isize, String)>, String> {
             assert_eq!(expected, self.revision);
+            if self.refuse_temporary {
+                return Ok(None);
+            }
             let previous = self.text.clone();
             self.copy(text);
+            let revision = self.revision;
             if self.switch_on_write {
                 self.frontmost = 2;
             }
-            Ok(Some((self.revision, previous)))
+            if self.copy_after_write {
+                self.copy("copied meanwhile");
+            }
+            Ok(Some((revision, previous)))
         }
         fn put_on_clipboard(&mut self, content: Content) -> Result<(), String> {
-            let Content::Text(text) = content else {
-                unreachable!()
-            };
-            self.copy(&text);
+            match content {
+                Content::Text(text) => self.copy(&text),
+                Content::Image { width, height, .. } => {
+                    self.copy(&format!("image {width}x{height}"))
+                }
+            }
             Ok(())
         }
         fn is_frontmost(&self, target: u8) -> bool {
@@ -354,9 +385,13 @@ mod tests {
                 self.lock.try_lock().is_err(),
                 "another paste could enter during a delay"
             );
+            self.waits.push(duration);
             (self.on_wait)(self, duration);
         }
         fn restore(&mut self, temporary: String) -> Result<(), String> {
+            if self.fail_restore {
+                return Err("pasteboard busy".into());
+            }
             self.copy(&temporary);
             Ok(())
         }
@@ -460,6 +495,155 @@ mod tests {
                 true
             }
         ));
+    }
+    #[test]
+    fn without_permission_the_text_stays_on_the_clipboard() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.no_permission = true;
+        assert!(matches!(
+            backend.insert("snippet", 3),
+            Outcome::OnClipboard(Fallback::Permission)
+        ));
+        assert!(backend.keys.is_empty());
+        assert!(backend.waits.is_empty(), "nothing to restore later");
+        assert_eq!(backend.text, "snippet");
+    }
+
+    #[test]
+    fn without_a_target_the_text_stays_on_the_clipboard() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        let result = paste_with(
+            &mut backend,
+            &lock,
+            Content::Text("snippet".into()),
+            None,
+            true,
+            0,
+        )
+        .unwrap();
+        assert!(matches!(result, Outcome::OnClipboard(Fallback::Focus)));
+        assert!(backend.keys.is_empty());
+        assert_eq!(backend.text, "snippet");
+    }
+
+    #[test]
+    fn a_copy_while_activating_the_target_is_never_overwritten() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.copy_while_activating = true;
+        assert!(matches!(
+            backend.insert("snippet", 0),
+            Outcome::ClipboardChanged
+        ));
+        assert!(backend.keys.is_empty());
+        assert_eq!(backend.text, "copied meanwhile");
+    }
+
+    #[test]
+    fn a_refused_temporary_write_sends_no_keys() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.refuse_temporary = true;
+        assert!(matches!(
+            backend.insert("snippet", 0),
+            Outcome::ClipboardChanged
+        ));
+        assert!(backend.keys.is_empty());
+        assert_eq!(backend.text, "original");
+    }
+
+    #[test]
+    fn a_copy_right_after_the_write_is_not_pasted_or_restored_over() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.copy_after_write = true;
+        assert!(matches!(
+            backend.insert("snippet", 0),
+            Outcome::ClipboardChanged
+        ));
+        assert!(backend.keys.is_empty());
+        assert_eq!(backend.text, "copied meanwhile");
+    }
+
+    #[test]
+    fn the_cursor_stays_if_the_clipboard_changed_after_pasting() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.on_wait = |backend, duration| {
+            if duration == CURSOR_DELAY {
+                backend.copy("new copy");
+            }
+        };
+        assert!(matches!(backend.insert("snippet", 4), Outcome::Pasted));
+        assert_eq!(backend.keys, [("paste", 1)]);
+        // The newer copy is kept, not replaced by the original.
+        assert_eq!(backend.text, "new copy");
+    }
+
+    #[test]
+    fn waits_for_the_cursor_only_when_it_has_to_move() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.insert("snippet", 0);
+        assert_eq!(backend.waits, [RESTORE_DELAY]);
+        backend.waits.clear();
+        backend.insert("snippet", 1);
+        assert_eq!(backend.waits, [CURSOR_DELAY, RESTORE_DELAY]);
+    }
+
+    #[test]
+    fn a_failed_restore_still_counts_as_pasted() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.fail_restore = true;
+        assert!(matches!(backend.insert("snippet", 0), Outcome::Pasted));
+        assert_eq!(backend.keys, [("paste", 1)]);
+        assert_eq!(backend.text, "snippet");
+    }
+
+    #[test]
+    fn images_from_the_history_are_pasted_and_stay() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.on_wait = |_, _| unreachable!("images are never restored");
+        let image = Content::Image {
+            width: 2,
+            height: 1,
+            bytes: vec![0; 8],
+        };
+        let result = paste_with(&mut backend, &lock, image, Some(1), false, 0).unwrap();
+        assert!(matches!(result, Outcome::Pasted));
+        assert_eq!(backend.keys, [("paste", 1)]);
+        assert_eq!(backend.text, "image 2x1");
+    }
+
+    #[test]
+    fn an_image_without_permission_stays_on_the_clipboard() {
+        let lock = Mutex::new(());
+        let mut backend = MockPaste::new(&lock);
+        backend.no_permission = true;
+        let image = Content::Image {
+            width: 1,
+            height: 1,
+            bytes: vec![0; 4],
+        };
+        let result = paste_with(&mut backend, &lock, image, Some(1), false, 0).unwrap();
+        assert!(matches!(result, Outcome::OnClipboard(Fallback::Permission)));
+        assert_eq!(backend.text, "image 1x1");
+    }
+
+    #[test]
+    fn a_poisoned_lock_does_not_block_pasting() {
+        let lock = Mutex::new(());
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = lock.lock().unwrap();
+            panic!("earlier paste panicked");
+        });
+        assert!(lock.is_poisoned());
+        let mut backend = MockPaste::new(&lock);
+        assert!(matches!(backend.insert("snippet", 0), Outcome::Pasted));
     }
 }
 

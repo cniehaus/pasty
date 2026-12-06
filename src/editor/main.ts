@@ -70,6 +70,7 @@ import {
   textFontSize,
   migrate,
   newId,
+  exportScale,
   nextMarkerLabel,
   fitMagnifiers,
   markerKindOf,
@@ -1024,15 +1025,9 @@ async function renderPng(forMail = false): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-/** Scale for the size setting: 0 = as captured, -1 = screen size, else the longer side at most. */
+/** Scale for the size setting of the open capture (see `exportScale`). */
 function outputScale(maxSize: number): number {
-  if (!canvas) return 1;
-  if (maxSize === -1) return 1 / Math.max(1, canvas.pixelRatio);
-  if (maxSize > 0) {
-    const { width, height } = canvas.outputSize;
-    return Math.min(1, maxSize / Math.max(width, height));
-  }
-  return 1;
+  return canvas ? exportScale(maxSize, canvas.pixelRatio, canvas.outputSize) : 1;
 }
 
 function defaultFileName(): string {

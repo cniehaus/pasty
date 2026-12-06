@@ -865,4 +865,174 @@ mod tests {
         assert_eq!(typed(&mut m, "sing"), None);
         assert!(typed(&mut m, ".").is_some());
     }
+    fn hit(trigger: &str, separator: Option<&str>) -> Option<Hit> {
+        Some(Hit {
+            trigger: trigger.into(),
+            separator: separator.map(str::to_string),
+        })
+    }
+
+    #[test]
+    fn aliases_fire_like_the_main_trigger() {
+        let mut m = matcher(&["@@mfg", ";mfg"]);
+        assert_eq!(typed(&mut m, "x;mfg"), hit(";mfg", None));
+        assert_eq!(typed(&mut m, "@@mfg"), hit("@@mfg", None));
+    }
+
+    #[test]
+    fn triggers_are_case_sensitive() {
+        let mut m = matcher(&["@@Gruss"]);
+        assert_eq!(typed(&mut m, "@@gruss @@GRUSS"), None);
+        assert_eq!(typed(&mut m, "@@Gruss"), hit("@@Gruss", None));
+    }
+
+    #[test]
+    fn the_longest_trigger_ending_here_wins() {
+        // "abc" and its suffix "bc": typing "abc" must pick "abc".
+        let mut m = matcher(&["bc", "abc"]);
+        assert_eq!(typed(&mut m, "abc"), hit("abc", None));
+        assert_eq!(typed(&mut m, "xbc"), hit("bc", None));
+    }
+
+    #[test]
+    fn unicode_and_emoji_triggers() {
+        let mut m = matcher(&["ßß", "🍝!", "@@grüße"]);
+        assert_eq!(typed(&mut m, "Straßß"), hit("ßß", None));
+        assert_eq!(typed(&mut m, "🍝!"), hit("🍝!", None));
+        assert_eq!(typed(&mut m, "@@grüße"), hit("@@grüße", None));
+    }
+
+    #[test]
+    fn a_unicode_trigger_after_a_word_boundary() {
+        let mut m = word_matcher("äh", true, true);
+        assert_eq!(typed(&mut m, "Mäh "), None);
+        assert_eq!(typed(&mut m, "äh!"), hit("äh", Some("!")));
+    }
+
+    #[test]
+    fn at_sign_and_underscore_belong_to_words() {
+        assert!(!is_separator('@'));
+        assert!(!is_separator('_'));
+        assert!(!is_separator('a'));
+        assert!(!is_separator('ä'));
+        for c in [
+            ' ', '\t', '\n', '.', ',', ';', ':', '!', '?', '-', '(', ')', '"', '/',
+        ] {
+            assert!(is_separator(c), "{c:?}");
+        }
+        // A word trigger is not complete before "_" or "@".
+        let mut m = word_matcher("mfg", true, true);
+        assert_eq!(typed(&mut m, "mfg_"), None);
+        assert_eq!(typed(&mut m, " mfg@"), None);
+    }
+
+    #[test]
+    fn a_word_trigger_after_at_or_underscore_is_inside_a_word() {
+        let mut m = word_matcher("mfg", true, false);
+        assert_eq!(typed(&mut m, "@mfg"), None);
+        assert_eq!(typed(&mut m, " _mfg"), None);
+        assert_eq!(typed(&mut m, "(mfg"), hit("mfg", None));
+    }
+
+    #[test]
+    fn a_pending_trigger_is_dropped_by_another_letter() {
+        let mut m = matcher(&["@@mfg", "@@mfg2"]);
+        assert_eq!(typed(&mut m, "@@mfgx "), None);
+        assert_eq!(typed(&mut m, "@@mfg3."), None);
+    }
+
+    #[test]
+    fn reset_drops_a_pending_trigger() {
+        let mut m = matcher(&["ab", "abc"]);
+        assert_eq!(typed(&mut m, "ab"), None);
+        m.feed(Key::Reset);
+        assert_eq!(typed(&mut m, " "), None);
+        assert_eq!(typed(&mut m, "c"), None);
+    }
+
+    #[test]
+    fn only_the_last_separator_char_after_a_pending_trigger_counts() {
+        // Two separators: the first one fires, the second is typed normally.
+        let mut m = matcher(&["ab", "abc"]);
+        assert_eq!(typed(&mut m, "ab"), None);
+        assert_eq!(m.feed(Key::Text(", ".into())), hit("ab", Some(",")));
+        assert_eq!(typed(&mut m, "x"), None);
+    }
+
+    #[test]
+    fn a_trigger_inside_a_multi_character_key_text_fires() {
+        // E.g. an input method delivering several characters at once.
+        let mut m = matcher(&["@@ok"]);
+        assert_eq!(m.feed(Key::Text("x@@ok".into())), hit("@@ok", None));
+    }
+
+    #[test]
+    fn backspace_in_an_empty_buffer_is_harmless() {
+        let mut m = matcher(&["ab"]);
+        for _ in 0..3 {
+            assert_eq!(m.feed(Key::Backspace), None);
+        }
+        assert_eq!(typed(&mut m, "ab"), hit("ab", None));
+    }
+
+    #[test]
+    fn backspace_after_a_hit_does_not_bring_it_back() {
+        let mut m = matcher(&["ab"]);
+        assert!(typed(&mut m, "ab").is_some());
+        m.feed(Key::Backspace);
+        assert_eq!(typed(&mut m, "b"), None);
+    }
+
+    #[test]
+    fn empty_and_blank_triggers_are_ignored() {
+        let mut m = matcher(&["", "   ", "x"]);
+        assert_eq!(typed(&mut m, "   "), None);
+        assert_eq!(typed(&mut m, "x"), hit("x", None));
+    }
+
+    #[test]
+    fn duplicate_triggers_are_kept_once() {
+        let mut m = matcher(&["ab", "ab", "ab"]);
+        assert_eq!(m.triggers.len(), 1);
+        assert_eq!(typed(&mut m, "ab"), hit("ab", None));
+    }
+
+    #[test]
+    fn new_triggers_clear_what_was_typed() {
+        let mut m = matcher(&["abc"]);
+        typed(&mut m, "ab");
+        m.set_triggers(vec![TriggerSpec {
+            trigger: "abc".into(),
+            left_word: false,
+            right_word: false,
+        }]);
+        assert_eq!(typed(&mut m, "c"), None);
+    }
+
+    #[test]
+    fn no_triggers_never_fire() {
+        let mut m = matcher(&[]);
+        assert_eq!(typed(&mut m, "@@gruss "), None);
+    }
+
+    #[test]
+    fn a_trigger_of_exactly_the_buffer_length_still_fires() {
+        let long: String = "x".repeat(BUFFER_LEN);
+        let mut m = matcher(&[&long]);
+        assert_eq!(typed(&mut m, &format!("abc{long}")), hit(&long, None));
+    }
+
+    #[test]
+    fn trigger_specs_read_espanso_word_options_from_json() {
+        let spec: TriggerSpec =
+            serde_json::from_str(r#"{"trigger":"alh","leftWord":true}"#).unwrap();
+        assert_eq!(
+            spec,
+            TriggerSpec {
+                trigger: "alh".into(),
+                left_word: true,
+                right_word: false
+            }
+        );
+    }
 }

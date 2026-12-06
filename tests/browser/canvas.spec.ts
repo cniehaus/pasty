@@ -224,3 +224,34 @@ test("moving a magnifier outlines the lens circle until it is dropped", async ({
   await page.mouse.up();
   expect(await contour()).toBeNull();
 });
+
+test("scaled exports shrink to the requested size and never grow", async ({ page }) => {
+  const result = await page.evaluate(async (fixtureUrl) => {
+    const { createEditor, decode, secret } = await import(fixtureUrl) as typeof import("./fixtures/canvas");
+    // A light picture with a dark block: after shrinking, the block must still be there.
+    const editor = createEditor("#000000", "#ffffff");
+    editor.render([]);
+    try {
+      const sizes = [];
+      for (const scale of [1, 0.5, 0.3, 0.1, 0.001, 2, 0, -1, Number.NaN]) {
+        const image = await decode(await editor.exportPng(scale));
+        sizes.push([image.width, image.height]);
+      }
+      const half = await decode(await editor.exportPng(0.5));
+      const at = (x: number, y: number) => half.data[(y * half.width + x) * 4];
+      const centre = { x: Math.floor((secret.x + secret.width / 2) / 2), y: Math.floor((secret.y + secret.height / 2) / 2) };
+      return { sizes, output: editor.outputSize, blockCentre: at(centre.x, centre.y), corner: at(0, 0) };
+    } finally {
+      editor.destroy();
+    }
+  }, fixtureUrl);
+
+  expect(result.output).toEqual({ width: 200, height: 100 });
+  expect(result.sizes).toEqual([
+    [200, 100], [100, 50], [60, 30], [20, 10], [1, 1],
+    // Not a reduction: full size.
+    [200, 100], [200, 100], [200, 100], [200, 100],
+  ]);
+  expect(result.blockCentre).toBeLessThan(40);
+  expect(result.corner).toBeGreaterThan(215);
+});

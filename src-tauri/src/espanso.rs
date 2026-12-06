@@ -476,4 +476,252 @@ matches:
         assert_eq!(loaded[0].text, original[0].text);
         assert_eq!(loaded[0].extra["word"], json!(true));
     }
+    fn one(yaml: &str) -> Snippet {
+        parse(yaml, "x").unwrap().0.remove(0)
+    }
+
+    fn reason(yaml: &str) -> String {
+        one(yaml).unsupported
+    }
+
+    #[test]
+    fn empty_and_comment_only_files_have_no_snippets() {
+        for yaml in ["", "   \n", "# nur ein Kommentar\n", "matches: []\n"] {
+            let (snippets, rest) = parse(yaml, "x").unwrap();
+            assert!(snippets.is_empty(), "{yaml:?}");
+            assert!(rest.is_empty(), "{yaml:?}");
+        }
+    }
+
+    #[test]
+    fn broken_yaml_is_reported_in_german() {
+        let error = parse("matches:\n  - trigger: [unclosed\n", "x").unwrap_err();
+        assert!(error.starts_with("Die Datei ist fehlerhaft"), "{error}");
+        assert!(parse("matches: keine Liste\n", "x").is_err());
+    }
+
+    #[test]
+    fn ids_and_folders_come_from_the_file() {
+        let (snippets, _) = parse(
+            "matches:\n- trigger: a\n  replace: A\n- trigger: b\n  replace: B\n",
+            "Mails.yml",
+        )
+        .unwrap();
+        assert_eq!(snippets[0].id, "Mails.yml#0");
+        assert_eq!(snippets[1].id, "Mails.yml#1");
+        assert!(snippets.iter().all(|s| s.folder == "Mails.yml"));
+    }
+
+    #[test]
+    fn a_list_entry_that_is_no_mapping_is_marked() {
+        let (snippets, _) =
+            parse("matches:\n- nur Text\n- trigger: a\n  replace: A\n", "x").unwrap();
+        assert_eq!(snippets[0].unsupported, "Eintrag ist kein Baustein.");
+        assert!(snippets[1].unsupported.is_empty());
+    }
+
+    #[test]
+    fn written_files_start_with_a_comment_and_parse_again() {
+        let written = write(&[], &Map::new()).unwrap();
+        assert!(written.starts_with("# Pasta-Textbausteine"));
+        assert!(parse(&written, "x").unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn supported_variable_types_are_usable() {
+        for kind in ["date", "echo", "random", "choice", "clipboard", "global"] {
+            let yaml = format!(
+                "matches:\n- trigger: a\n  replace: '{{{{v}}}}'\n  vars:\n  - name: v\n    type: {kind}\n"
+            );
+            assert_eq!(reason(&yaml), "", "{kind}");
+        }
+    }
+
+    #[test]
+    fn programs_are_never_run() {
+        for kind in ["shell", "script"] {
+            let yaml = format!(
+                "matches:\n- trigger: a\n  replace: '{{{{v}}}}'\n  vars:\n  - name: v\n    type: {kind}\n"
+            );
+            assert!(reason(&yaml).contains("Sicherheitsgründen"), "{kind}");
+        }
+    }
+
+    #[test]
+    fn unknown_variable_types_and_untyped_variables_are_named() {
+        let yaml = "matches:\n- trigger: a\n  replace: x\n  vars:\n  - name: v\n    type: match\n";
+        assert_eq!(
+            reason(yaml),
+            "Variablentyp „match“ kennt Pasta (noch) nicht."
+        );
+        let yaml = "matches:\n- trigger: a\n  replace: x\n  vars:\n  - name: v\n";
+        assert_eq!(reason(yaml), "Variablentyp „“ kennt Pasta (noch) nicht.");
+    }
+
+    #[test]
+    fn unsupported_match_kinds_are_explained() {
+        assert!(reason("matches:\n- regex: 'a(\\d+)'\n  replace: x\n").contains("Reguläre"));
+        assert!(reason("matches:\n- trigger: a\n  image_path: /x.png\n").contains("Bilder"));
+        assert!(reason("matches:\n- trigger: a\n  html: '<b>x</b>'\n").contains("HTML"));
+        assert!(reason("matches:\n- trigger: a\n  markdown: '**x**'\n").contains("Markdown"));
+        assert_eq!(
+            reason("matches:\n- trigger: a\n"),
+            "Der Eintrag hat keinen Text."
+        );
+    }
+
+    #[test]
+    fn a_shell_variable_is_reported_before_other_problems() {
+        let yaml =
+            "matches:\n- regex: x\n  replace: '{{v}}'\n  vars:\n  - name: v\n    type: shell\n";
+        assert!(reason(yaml).contains("Sicherheitsgründen"));
+    }
+
+    #[test]
+    fn unsupported_keys_survive_saving() {
+        let yaml = "matches:\n- regex: 'a(\\d+)'\n  replace: x\n";
+        let (snippets, _) = parse(yaml, "x").unwrap();
+        let written = write(&snippets, &Map::new()).unwrap();
+        let again = one(&written);
+        assert_eq!(again.extra["regex"], json!("a(\\d+)"));
+        assert!(!again.unsupported.is_empty());
+    }
+
+    #[test]
+    fn word_options_and_propagate_case_survive_a_roundtrip() {
+        let yaml = "matches:\n- trigger: alh\n  replace: although\n  propagate_case: true\n  left_word: true\n- trigger: b\n  replace: B\n  right_word: true\n  word: false\n";
+        let (snippets, _) = parse(yaml, "x").unwrap();
+        let written = write(&snippets, &Map::new()).unwrap();
+        let (again, _) = parse(&written, "x").unwrap();
+        assert_eq!(again[0].extra["propagate_case"], json!(true));
+        assert_eq!(again[0].extra["left_word"], json!(true));
+        assert_eq!(again[1].extra["right_word"], json!(true));
+        assert_eq!(again[1].extra["word"], json!(false));
+    }
+
+    #[test]
+    fn label_and_trigger_are_trimmed_and_left_out_when_empty() {
+        let s = Snippet {
+            id: "x".into(),
+            title: "  ".into(),
+            trigger: " @@a ".into(),
+            text: "A".into(),
+            vars: vec![],
+            form_fields: None,
+            extra: Map::new(),
+            folder: "x".into(),
+            unsupported: String::new(),
+            aliases: vec![],
+        };
+        let file: MatchFile = serde_yaml::from_str(&write(&[s], &Map::new()).unwrap()).unwrap();
+        assert_eq!(file.matches[0]["trigger"], json!("@@a"));
+        assert!(file.matches[0].get("label").is_none());
+        assert!(file.matches[0].get("vars").is_none());
+    }
+
+    #[test]
+    fn text_with_special_characters_survives_a_roundtrip() {
+        let text =
+            "Zeile 1: \"Zitat\" – ä ö ü ß 🍝\n  eingerückt # kein Kommentar\n{{datum}} $|$ Ende\t";
+        let s = Snippet {
+            id: "x".into(),
+            title: "Sonderzeichen: ja".into(),
+            trigger: "@@ß".into(),
+            text: text.into(),
+            vars: vec![json!({"name": "datum", "type": "date", "params": {"format": "%d.%m.%Y"}})],
+            form_fields: None,
+            extra: Map::new(),
+            folder: "x".into(),
+            unsupported: String::new(),
+            aliases: vec![],
+        };
+        let again = one(&write(&[s], &Map::new()).unwrap());
+        assert_eq!(again.text, text);
+        assert_eq!(again.title, "Sonderzeichen: ja");
+        assert_eq!(again.trigger, "@@ß");
+        assert_eq!(again.vars.len(), 1);
+    }
+
+    #[test]
+    fn a_form_variable_with_another_name_is_read() {
+        let yaml = "matches:\n- trigger: a\n  replace: 'Hi {{f.Name}} {{f.Name}} {{other}} {{form1.X}}'\n  vars:\n  - name: f\n    type: form\n    params:\n      layout: '[[Name]]'\n      fields:\n        Name: { default: Team }\n";
+        let s = one(yaml);
+        assert_eq!(s.text, "Hi [[Name]] [[Name]] {{other}} {{form1.X}}");
+        assert_eq!(s.form_fields.unwrap()["Name"]["default"], json!("Team"));
+        // The form variable itself is not a normal variable.
+        assert!(s.vars.is_empty());
+    }
+
+    #[test]
+    fn top_level_form_fields_win_over_those_in_params() {
+        let yaml = "matches:\n- trigger: a\n  replace: '{{form1.N}}'\n  form_fields:\n    N: { default: oben }\n  vars:\n  - name: form1\n    type: form\n    params:\n      layout: '[[N]]'\n      fields:\n        N: { default: params }\n";
+        assert_eq!(
+            one(yaml).form_fields.unwrap()["N"]["default"],
+            json!("oben")
+        );
+    }
+
+    #[test]
+    fn replace_form_refs_only_touches_the_given_form() {
+        assert_eq!(replace_form_refs("{{form1.Name}}", "form1"), "[[Name]]");
+        assert_eq!(replace_form_refs("{{ form1.Name }}", "form1"), "[[Name]]");
+        assert_eq!(
+            replace_form_refs("{{form10.Name}}", "form1"),
+            "{{form10.Name}}"
+        );
+        assert_eq!(replace_form_refs("{{form1}}", "form1"), "{{form1}}");
+        assert_eq!(
+            replace_form_refs("{{datum}} und {{form1.A}}", "form1"),
+            "{{datum}} und [[A]]"
+        );
+        assert_eq!(
+            replace_form_refs("offen {{form1.A", "form1"),
+            "offen {{form1.A"
+        );
+        assert_eq!(replace_form_refs("ä{{form1.Ö}}ü", "form1"), "ä[[Ö]]ü");
+        assert_eq!(replace_form_refs("", "form1"), "");
+    }
+
+    #[test]
+    fn input_fields_are_listed_once_in_order() {
+        assert_eq!(input_fields("[[B]] [[A]] [[B]]"), ["B", "A"]);
+        assert_eq!(input_fields("[[ Name ]]"), ["Name"]);
+        assert_eq!(input_fields("[[]] [[  ]] nichts"), Vec::<String>::new());
+        assert_eq!(input_fields("[[offen"), Vec::<String>::new());
+        assert_eq!(input_fields("[[Straße]] [[Ort]]"), ["Straße", "Ort"]);
+        assert_eq!(input_fields("[[a]][[b]]"), ["a", "b"]);
+    }
+
+    #[test]
+    #[ignore = "bug: a field written as [[ Name ]] (with spaces) is put into the form layout as [[Name]] but stays literal in `replace`, so espanso asks for it and never inserts it"]
+    fn a_field_with_spaces_is_written_as_a_form_reference() {
+        let s = Snippet {
+            id: "x".into(),
+            title: String::new(),
+            trigger: "a".into(),
+            text: "Hallo [[ Name ]]".into(),
+            vars: vec![],
+            form_fields: None,
+            extra: Map::new(),
+            folder: "x".into(),
+            unsupported: String::new(),
+            aliases: vec![],
+        };
+        let file: MatchFile = serde_yaml::from_str(&write(&[s], &Map::new()).unwrap()).unwrap();
+        assert_eq!(file.matches[0]["replace"], json!("Hallo {{form1.Name}}"));
+    }
+
+    #[test]
+    fn blank_aliases_are_dropped() {
+        let s = one("matches:\n- triggers: [':a', '', '  ', ':b']\n  replace: x\n");
+        assert_eq!(s.trigger, ":a");
+        assert_eq!(s.aliases, [":b"]);
+    }
+
+    #[test]
+    fn a_single_trigger_wins_over_a_triggers_list() {
+        let s = one("matches:\n- trigger: ':main'\n  triggers: [':x', ':y']\n  replace: x\n");
+        assert_eq!(s.trigger, ":main");
+        assert!(s.aliases.is_empty());
+    }
 }

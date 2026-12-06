@@ -197,4 +197,57 @@ mod tests {
         let png = encode_png(&RgbaImage::new(4, 4)).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     }
+    #[test]
+    fn crop_accepts_the_whole_image_and_regions_touching_the_edges() {
+        let image = RgbaImage::new(100, 50);
+        assert_eq!(
+            crop(&image, region(0, 0, 100, 50)).unwrap().dimensions(),
+            (100, 50)
+        );
+        assert_eq!(
+            crop(&image, region(99, 49, 1, 1)).unwrap().dimensions(),
+            (1, 1)
+        );
+        assert_eq!(
+            crop(&image, region(60, 0, 40, 50)).unwrap().dimensions(),
+            (40, 50)
+        );
+    }
+
+    #[test]
+    fn crop_rejects_one_pixel_too_far() {
+        let image = RgbaImage::new(100, 50);
+        assert!(crop(&image, region(0, 0, 101, 50)).is_err());
+        assert!(crop(&image, region(0, 0, 100, 51)).is_err());
+        assert!(crop(&image, region(100, 0, 1, 1)).is_err());
+        assert!(crop(&image, region(0, 50, 1, 1)).is_err());
+        assert!(crop(&image, region(0, 0, 10, 0)).is_err());
+        assert!(crop(&image, region(0, u32::MAX, 1, 2)).is_err());
+        assert!(crop(&RgbaImage::new(0, 0), region(0, 0, 1, 1)).is_err());
+    }
+
+    #[test]
+    fn crop_copies_the_right_pixels() {
+        let image = RgbaImage::from_fn(4, 3, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        let cropped = crop(&image, region(1, 1, 2, 2)).unwrap();
+        assert_eq!(cropped.get_pixel(0, 0).0, [1, 1, 0, 255]);
+        assert_eq!(cropped.get_pixel(1, 1).0, [2, 2, 0, 255]);
+    }
+
+    #[test]
+    fn encoded_png_decodes_to_the_same_pixels() {
+        let image = RgbaImage::from_fn(5, 3, |x, y| {
+            image::Rgba([x as u8 * 40, y as u8 * 80, 7, (x + y) as u8 * 30])
+        });
+        let png = encode_png(&image).unwrap();
+        let decoded = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(decoded, image);
+    }
+
+    #[test]
+    fn regions_come_from_the_overlay_as_json() {
+        let r: Region = serde_json::from_str(r#"{"x":1,"y":2,"width":3,"height":4}"#).unwrap();
+        assert_eq!((r.x, r.y, r.width, r.height), (1, 2, 3, 4));
+        assert!(serde_json::from_str::<Region>(r#"{"x":-1,"y":0,"width":1,"height":1}"#).is_err());
+    }
 }

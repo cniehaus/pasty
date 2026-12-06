@@ -1044,4 +1044,175 @@ mod tests {
         );
         assert!(shared_files(&dir).is_err());
     }
+    #[test]
+    fn old_placeholders_become_one_variable_each() {
+        let (text, vars) = convert_old_text("{datum} {Datum} {DATUM} {uhrzeit}");
+        assert_eq!(text, "{{datum}} {{datum}} {{datum}} {{uhrzeit}}");
+        assert_eq!(vars.len(), 2);
+        assert_eq!(vars[0]["name"], "datum");
+        assert_eq!(vars[0]["params"]["format"], "%d.%m.%Y");
+        assert_eq!(vars[1]["params"]["format"], "%H:%M");
+    }
+
+    #[test]
+    fn all_old_date_placeholders_are_known() {
+        let (text, vars) = convert_old_text("{datum-lang} {wochentag} {jahr}");
+        assert_eq!(text, "{{datum_lang}} {{wochentag}} {{jahr}}");
+        let names: Vec<_> = vars.iter().map(|v| v["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["datum_lang", "wochentag", "jahr"]);
+        assert!(vars.iter().all(|v| v["params"]["locale"] == "de-DE"));
+    }
+
+    #[test]
+    fn old_free_placeholders_become_input_fields() {
+        let (text, vars) = convert_old_text("{ Straße und Nr. } {Name}");
+        assert_eq!(text, "[[Straße_und_Nr_]] [[Name]]");
+        assert!(vars.is_empty());
+    }
+
+    #[test]
+    fn braces_that_are_no_placeholder_stay() {
+        for text in ["{}", "a { b", "{zeile\numbruch}", "Preis: 5 }", "", "ohne"] {
+            assert_eq!(
+                convert_old_text(text),
+                (text.to_string(), vec![]),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn old_text_with_emoji_and_umlauts_around_placeholders() {
+        let (text, _) = convert_old_text("🍝 {datum} – Grüße {Ihr Name}!");
+        assert_eq!(text, "🍝 {{datum}} – Grüße [[Ihr_Name]]!");
+    }
+
+    #[test]
+    fn file_names_replace_characters_windows_forbids() {
+        assert_eq!(file_name(r#"a\b:c*d?e"f<g>h|i"#), "a-b-c-d-e-f-g-h-i.yml");
+        assert_eq!(file_name("Zeile\tTab"), "Zeile-Tab.yml");
+        assert_eq!(file_name("  Elternbriefe  "), "Elternbriefe.yml");
+        assert_eq!(file_name(".versteckt"), "versteckt.yml");
+        assert_eq!(file_name("._. "), "Ordner.yml");
+        assert_eq!(file_name("Grüße & Co."), "Grüße & Co..yml");
+        assert_eq!(file_name("Sekretariat/Mails"), "Sekretariat-Mails.yml");
+    }
+
+    #[test]
+    #[ignore = "bug: Windows reserved device names (CON, NUL, AUX, PRN, COM1 …) are not avoided; a folder named \"Con\" can't be saved on Windows"]
+    fn file_names_avoid_windows_device_names() {
+        for name in ["CON", "nul", "Aux", "PRN", "COM1", "lpt1"] {
+            let file = file_name(name);
+            assert!(!file.eq_ignore_ascii_case(&format!("{name}.yml")), "{file}");
+        }
+    }
+
+    #[test]
+    fn reserved_names_get_a_number_regardless_of_case() {
+        let mut reserved = HashSet::new();
+        assert_eq!(reserve_name("Mails", &mut reserved), "Mails.yml");
+        assert_eq!(reserve_name("mails", &mut reserved), "mails 2.yml");
+        assert_eq!(reserve_name("MAILS", &mut reserved), "MAILS 3.yml");
+        assert_eq!(reserve_name("Eltern", &mut reserved), "Eltern.yml");
+        // Different names that end up as the same file name collide too.
+        assert_eq!(reserve_name("A/B", &mut reserved), "A-B.yml");
+        assert_eq!(reserve_name("A:B", &mut reserved), "A-B 2.yml");
+    }
+
+    #[test]
+    fn a_numbered_name_that_is_already_taken_is_skipped() {
+        let mut reserved: HashSet<String> = ["x.yml", "x 2.yml"].map(String::from).into();
+        assert_eq!(reserve_name("x", &mut reserved), "x 3.yml");
+    }
+
+    #[test]
+    fn package_names_also_for_yaml_and_without_a_parent() {
+        assert_eq!(import_name(Path::new("/x/emoji/package.yaml")), "emoji");
+        assert_eq!(import_name(Path::new("package.yml")), "package");
+        assert_eq!(import_name(Path::new("/x/y/Package.yml")), "Package");
+        assert_eq!(import_name(Path::new("/x/base.yaml")), "base");
+    }
+
+    #[test]
+    fn match_files_are_sorted_and_only_yaml() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["b.yaml", "a.yml", "c.YML", "d.yml.bak", "e.json", "ohne"] {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        fs::create_dir(dir.path().join("ordner.yml")).unwrap();
+        let names: Vec<_> = match_files(dir.path())
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a.yml", "b.yaml"]);
+    }
+
+    #[test]
+    fn shared_folders_are_read_four_levels_deep() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut path = dir.path().to_path_buf();
+        for level in ["1", "2", "3", "4", "5"] {
+            path.push(level);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join(format!("Ebene{level}.yml")), "matches: []\n").unwrap();
+        }
+        let folders: Vec<String> = shared_files(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|(_, folder)| folder)
+            .collect();
+        assert_eq!(
+            folders,
+            ["1/Ebene1", "1/2/Ebene2", "1/2/3/Ebene3", "1/2/3/4/Ebene4"]
+        );
+    }
+
+    #[test]
+    fn shared_folders_skip_recycle_bins_and_the_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in ["#recycle", "Team"] {
+            fs::create_dir(dir.path().join(sub)).unwrap();
+        }
+        for file in [
+            "#recycle/Weg.yml",
+            "Team/pasta-profil.yml",
+            "Team/Mails.yml",
+            "pasta-profil.yml",
+        ] {
+            fs::write(dir.path().join(file), "matches: []\n").unwrap();
+        }
+        let shared = shared_files(dir.path()).unwrap();
+        let folders: Vec<_> = shared.iter().map(|(_, f)| f.as_str()).collect();
+        assert_eq!(folders, ["Team/Mails"]);
+        assert_eq!(shared[0].0, dir.path().join("Team/Mails.yml"));
+    }
+
+    #[test]
+    fn an_empty_shared_folder_has_no_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(shared_files(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn loading_folders_reads_snippets_and_skips_broken_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("A.yml"),
+            "matches:\n- trigger: ':a'\n  replace: A\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("B.yml"), "matches: [kaputt\n").unwrap();
+        fs::write(dir.path().join(PROFILE_FILE), "global_vars: []\n").unwrap();
+        let (folders, snippets) = load_folders(dir.path()).unwrap();
+        let names: Vec<_> = folders.iter().map(|f| f.name.as_str()).collect();
+        // The broken file is left out (and left alone when saving, see
+        // saving_preserves_unreadable_and_unloaded_yaml_files).
+        assert_eq!(names, ["A"]);
+        assert_eq!(folders[0].id, "A.yml");
+        assert!(folders[0].source.is_some());
+        assert_eq!(snippets.len(), 1);
+        assert_eq!(snippets[0].folder, "A.yml");
+        assert_eq!(snippets[0].trigger, ":a");
+    }
 }

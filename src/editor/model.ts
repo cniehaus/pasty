@@ -441,6 +441,17 @@ function migrateOne(item: unknown): Annotation {
   return a as unknown as Annotation;
 }
 
+/**
+ * Scale for copied and shared images. `maxSize`: 0 = as captured,
+ * -1 = screen size (Retina halved), else the longer side at most. Never
+ * enlarges.
+ */
+export function exportScale(maxSize: number, pixelRatio: number, size: { width: number; height: number }): number {
+  if (maxSize === -1) return 1 / Math.max(1, pixelRatio);
+  if (maxSize > 0) return Math.min(1, maxSize / Math.max(size.width, size.height));
+  return 1;
+}
+
 /** Rectangle spanned by two corner points. */
 export function spanRect(a: { x: number; y: number }, b: { x: number; y: number }) {
   return {
