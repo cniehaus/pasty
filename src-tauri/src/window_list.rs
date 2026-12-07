@@ -1,9 +1,10 @@
 //! Visible application windows, front to back, for window capture.
 //!
 //! Coordinates are native desktop coordinates, like [`crate::capture::MonitorBounds`]:
-//! points on macOS, physical pixels on Windows. Pasta's own windows are
-//! included (marked `own`); its overlays aren't open yet when the list is
-//! taken, and the hidden picker isn't visible.
+//! points on macOS, physical pixels on Windows. Both platforms enumerate
+//! windows natively, so Pasta's own windows are included (marked `own`); its
+//! overlays aren't open yet when the list is taken, and the hidden picker
+//! isn't visible.
 
 /// Captures a single window by id, without windows in front of it.
 pub fn capture(id: u32) -> Result<image::RgbaImage, String> {
@@ -36,34 +37,9 @@ pub fn visible_windows() -> Vec<WindowInfo> {
     macos::visible_windows()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 pub fn visible_windows() -> Vec<WindowInfo> {
-    use std::cmp::Reverse;
-
-    let own_pid = std::process::id();
-    let Ok(windows) = xcap::Window::all() else {
-        return Vec::new();
-    };
-    let mut list: Vec<(i32, WindowInfo)> = windows
-        .iter()
-        .filter(|w| !w.is_minimized().unwrap_or(true))
-        .filter_map(|w| {
-            let info = WindowInfo {
-                own: w.pid().ok() == Some(own_pid),
-                id: w.id().ok()?,
-                app: w.app_name().unwrap_or_default(),
-                title: w.title().unwrap_or_default(),
-                x: f64::from(w.x().ok()?),
-                y: f64::from(w.y().ok()?),
-                width: f64::from(w.width().ok()?),
-                height: f64::from(w.height().ok()?),
-            };
-            Some((w.z().unwrap_or(0), info))
-        })
-        .filter(|(_, w)| w.width >= MIN_SIZE && w.height >= MIN_SIZE)
-        .collect();
-    list.sort_by_key(|(z, _)| Reverse(*z));
-    list.into_iter().map(|(_, w)| w).collect()
+    windows::visible_windows()
 }
 
 #[cfg(target_os = "macos")]
@@ -141,6 +117,166 @@ mod macos {
         // SAFETY: the bounds value is a CGRect dictionary representation.
         let ok = unsafe { CGRectMakeWithDictionaryRepresentation(Some(&*bounds), &mut out) };
         ok.then_some(out)
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows {
+    //! Top-level windows via `EnumWindows`. xcap's own list skips every window
+    //! of the current process, which hid Pasta's editor from window capture.
+    //! The filters follow xcap (and WebRTC, which it is based on).
+
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, GetWindowThreadProcessId,
+        InternalGetWindowText, IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
+    };
+    use windows_sys::core::BOOL;
+
+    use super::{MIN_SIZE, WindowInfo};
+
+    pub fn visible_windows() -> Vec<WindowInfo> {
+        let own_pid = std::process::id();
+        // App names (the executable's file description) for foreign windows,
+        // as xcap reads them; xcap has no entries for our own windows.
+        let app_names: HashMap<u32, String> = xcap::Window::all()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|w| Some((w.id().ok()?, w.app_name().unwrap_or_default())))
+            .collect();
+
+        // EnumWindows walks the top-level windows front to back.
+        top_level_windows()
+            .into_iter()
+            .filter_map(|hwnd| {
+                let pid = window_pid(hwnd);
+                let own = pid == own_pid;
+                let title = window_title(hwnd);
+                if !is_candidate(hwnd, own, &title) {
+                    return None;
+                }
+                let bounds = frame_bounds(hwnd)?;
+                let id = hwnd as usize as u32;
+                let app = if own {
+                    "Pasta".to_owned()
+                } else {
+                    app_names.get(&id).cloned().unwrap_or_default()
+                };
+                Some(WindowInfo {
+                    id,
+                    app,
+                    title,
+                    x: f64::from(bounds.left),
+                    y: f64::from(bounds.top),
+                    width: f64::from(bounds.right - bounds.left),
+                    height: f64::from(bounds.bottom - bounds.top),
+                    own,
+                })
+            })
+            .filter(|w| w.width >= MIN_SIZE && w.height >= MIN_SIZE)
+            .collect()
+    }
+
+    fn top_level_windows() -> Vec<HWND> {
+        unsafe extern "system" fn collect(hwnd: HWND, state: LPARAM) -> BOOL {
+            // SAFETY: `state` is the `&mut Vec<HWND>` passed below, alive for
+            // the whole (synchronous) EnumWindows call.
+            let list = unsafe { &mut *(state as *mut Vec<HWND>) };
+            list.push(hwnd);
+            1
+        }
+        let mut list: Vec<HWND> = Vec::new();
+        // SAFETY: the callback only touches `list`, which outlives the call.
+        unsafe { EnumWindows(Some(collect), &mut list as *mut Vec<HWND> as LPARAM) };
+        list
+    }
+
+    /// Visible, not minimized, not cloaked, and not a shell or helper window.
+    fn is_candidate(hwnd: HWND, own: bool, title: &str) -> bool {
+        // SAFETY: plain queries on a window handle; a stale handle just fails.
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                return false;
+            }
+            let class = class_name(hwnd);
+            if class.is_empty() || class == "Progman" || class == "Button" {
+                return false;
+            }
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            // Tool windows without a title are helpers, except the taskbar.
+            // Pasta's own windows are always kept.
+            if !own
+                && ex_style & WS_EX_TOOLWINDOW != 0
+                && class != "Shell_TrayWnd"
+                && title.is_empty()
+            {
+                return false;
+            }
+        }
+        !is_cloaked(hwnd)
+    }
+
+    fn window_pid(hwnd: HWND) -> u32 {
+        let mut pid = 0;
+        // SAFETY: writes the process id into `pid`.
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        pid
+    }
+
+    fn class_name(hwnd: HWND) -> String {
+        let mut buf = [0u16; 256];
+        // SAFETY: the buffer length is passed along.
+        let len = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        String::from_utf16_lossy(&buf[..len.max(0) as usize])
+    }
+
+    /// The title, read without sending WM_GETTEXT: safe for our own windows,
+    /// whose message loop may be busy, and for hung foreign windows.
+    fn window_title(hwnd: HWND) -> String {
+        let mut buf = [0u16; 512];
+        // SAFETY: the buffer length is passed along.
+        let len = unsafe { InternalGetWindowText(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        String::from_utf16_lossy(&buf[..len.max(0) as usize])
+    }
+
+    fn is_cloaked(hwnd: HWND) -> bool {
+        let mut cloaked = 0u32;
+        // SAFETY: DWMWA_CLOAKED fills a u32.
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as u32,
+                (&mut cloaked as *mut u32).cast::<c_void>(),
+                size_of::<u32>() as u32,
+            )
+        };
+        hr >= 0 && cloaked != 0
+    }
+
+    /// The visible frame, without the invisible resize borders.
+    fn frame_bounds(hwnd: HWND) -> Option<RECT> {
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // SAFETY: DWMWA_EXTENDED_FRAME_BOUNDS fills a RECT.
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&mut rect as *mut RECT).cast::<c_void>(),
+                size_of::<RECT>() as u32,
+            )
+        };
+        (hr >= 0 && rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
     }
 }
 
