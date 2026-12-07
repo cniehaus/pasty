@@ -229,4 +229,19 @@ test("the snippet list shows key marks as ⇥ and ↵", async ({ page }) => {
   await page.goto("/snippets.html");
   await expect(page.locator(".excerpt").first())
     .toHaveText("hel@kgs-rastede.eu ⇥ ⇥ Vertretungen ⇥ Guten Morgen ↵");
+
+  // The toolbar above the text inserts the marks at the cursor.
+  await page.getByRole("option", { name: /VMail/ }).click();
+  const text = page.locator("#text");
+  await text.evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(18, 18));
+  const tools = page.getByRole("toolbar", { name: "In den Text einfügen" });
+  await tools.getByRole("button", { name: "⇥ Tab" }).click();
+  await expect(text).toHaveValue(/^hel@kgs-rastede\.eu\$tab\$\$tab\$\$tab\$Vertretungen/);
+  await tools.getByRole("button", { name: "Cursor hier" }).click();
+  await expect(text).toHaveValue(/^hel@kgs-rastede\.eu\$tab\$\$\|\$\$tab\$/);
+  await expect(page.locator(".excerpt").first()).toHaveText(/^hel@kgs-rastede\.eu ⇥ ⇥ ⇥ Vertretungen/);
+
+  // Keys and cursor come first in the side panel.
+  await expect(page.locator("#placeholders h4").first()).toHaveText("Tasten und Cursor");
+  await expect(page.locator("#placeholders .placeholder .name").first()).toHaveText("⇥ Tab drücken");
 });

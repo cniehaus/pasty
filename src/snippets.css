@@ -494,8 +494,36 @@ textarea:focus,
 
 .text-head {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
   margin-top: 6px;
+}
+
+.text-head #char-count {
+  margin-left: auto;
+}
+
+/* Keys and cursor, right where the text is typed. */
+.text-tools {
+  display: flex;
+  gap: 4px;
+}
+
+.text-tools button {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.text-tools button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.text-tools button:disabled {
+  opacity: 0.5;
 }
 
 textarea {
@@ -556,6 +584,14 @@ select:disabled {
 
 .placeholders .hint {
   margin-bottom: 12px;
+}
+
+.placeholders h4 {
+  margin: 16px 0 6px;
+}
+
+.placeholders .hint + div h4:first-child {
+  margin-top: 0;
 }
 
 .placeholder {

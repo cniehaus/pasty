@@ -41,6 +41,7 @@ import {
   usedVars,
   usableSnippet,
   withoutKeyMarks,
+  CURSOR_MARK,
 } from "./snippet-model";
 
 const SAVE_DELAY_MS = 400;
@@ -344,7 +345,7 @@ function renderList() {
     excerpt.className = "excerpt";
     excerpt.textContent = s.unsupported
       ? "Nicht unterstützt"
-      : withoutKeyMarks(s.text, " ⇥ ", " ↵ ").replace(/\s+/g, " ").trim() || "–";
+      : withoutKeyMarks(s.text.replaceAll(CURSOR_MARK, ""), " ⇥ ", " ↵ ").replace(/\s+/g, " ").trim() || "–";
     const where = document.createElement("span");
     where.className = "where";
     if (showFolder) where.textContent = isShared(s) ? s.folder : folderName(s.folder);
@@ -606,11 +607,18 @@ function editSelected(change: Partial<Snippet>) {
   if ("text" in change && fieldRowsFor !== `${s.id}:${inputFields(s.text).join("\u0000")}`) renderFieldOptions(s);
 }
 
-/** Variable cards: presets, input field, and the snippet's own variables. */
+/** Insert cards, in groups: keys and cursor, fields, presets, profile, own variables. */
 function renderPlaceholders(s: Snippet | undefined) {
   const box = $("placeholders");
   box.replaceChildren();
   const enabled = !!s && !isShared(s);
+  document.querySelectorAll<HTMLButtonElement>("#text-tools button").forEach((b) => (b.disabled = !enabled));
+  const group = (title: string) => {
+    const heading = document.createElement("h4");
+    heading.className = "caps";
+    heading.textContent = title;
+    box.append(heading);
+  };
   const card = (name: string, description: string, code: string, insert: () => void) => {
     const button = document.createElement("button");
     button.className = "placeholder";
@@ -624,20 +632,27 @@ function renderPlaceholders(s: Snippet | undefined) {
     button.addEventListener("click", insert);
     box.append(button);
   };
-  for (const p of PRESET_VARS) {
-    card(p.title, `z. B. ${p.example}`, `{{${p.var.name}}}`, () => insertAtCursor(`{{${p.var.name}}}`));
-  }
+  // Pasta extension (not espanso): keys between the pieces of the text.
+  group("Tasten und Cursor");
+  card("⇥ Tab drücken", "Springt ins nächste Feld, z. B. vom Empfänger über den Betreff in den Mailtext", "$tab$", () =>
+    insertAtCursor("$tab$"),
+  );
+  card("↵ Enter drücken", "Bestätigt z. B. eine Adresse; Chat-Programme schicken damit ab", "$enter$", () =>
+    insertAtCursor("$enter$"),
+  );
+  card("Cursor hier", "Nach dem Einfügen steht der Cursor an dieser Stelle", CURSOR_MARK, () =>
+    insertAtCursor(CURSOR_MARK),
+  );
+  group("Abfragen");
   card("Eingabefeld", "Wird beim Einfügen abgefragt, z. B. Name oder Thema", "[[Name]]", () =>
     insertAtCursor("[[Feldname]]", "Feldname"),
   );
-  // Pasta extension (not espanso): keys between the pieces of the text.
-  card("Tab drücken", "Springt ins nächste Feld, z. B. vom Betreff in den Mailtext", "$tab$", () =>
-    insertAtCursor("$tab$"),
-  );
-  card("Enter drücken", "Bestätigt z. B. eine Adresse; Chat-Programme schicken damit ab", "$enter$", () =>
-    insertAtCursor("$enter$"),
-  );
+  group("Datum und Zwischenablage");
+  for (const p of PRESET_VARS) {
+    card(p.title, `z. B. ${p.example}`, `{{${p.var.name}}}`, () => insertAtCursor(`{{${p.var.name}}}`));
+  }
   // Profile (settings): the same on every snippet, filled per computer.
+  group("Profil");
   const profile = getGlobalVars();
   for (const f of PROFILE_FIELDS) {
     const value = profileValue(profile, f.name);
@@ -651,7 +666,9 @@ function renderPlaceholders(s: Snippet | undefined) {
   }
   // Variables defined in the snippet itself (e.g. from espanso files).
   const presetNames = PRESET_VARS.map((p) => p.var.name);
-  for (const v of s?.vars.filter((x: Var) => !presetNames.includes(x.name)) ?? []) {
+  const own = s?.vars.filter((x: Var) => !presetNames.includes(x.name)) ?? [];
+  if (own.length) group("Dieser Baustein");
+  for (const v of own) {
     card(v.name, `Variable dieses Bausteins (${v.type})`, `{{${v.name}}}`, () => insertAtCursor(`{{${v.name}}}`));
   }
 }
@@ -786,6 +803,11 @@ async function init() {
   $("add-folder").addEventListener("click", addFolder);
   $("add-snippet").addEventListener("click", () => addSnippet());
   $("delete-snippet").addEventListener("click", deleteSnippet);
+  document.querySelectorAll<HTMLButtonElement>("#text-tools button").forEach((b) => {
+    // Keep the cursor in the text field.
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.addEventListener("click", () => insertAtCursor(b.dataset.insert!));
+  });
   $("copy-shared").addEventListener("click", copyShared);
   $("rename-folder").addEventListener("click", () => view.kind === "folder" && startRename(view.id));
   $("delete-folder").addEventListener("click", deleteFolder);

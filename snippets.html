@@ -95,9 +95,17 @@
           </label>
           <div class="text-head">
             <span class="caps">Text</span>
+            <div class="text-tools" id="text-tools" role="toolbar" aria-label="In den Text einfügen">
+              <button type="button" data-insert="$tab$"
+                title="Pasta drückt hier die Tab-Taste: weiter ins nächste Feld, z. B. vom Empfänger zum Betreff">⇥ Tab</button>
+              <button type="button" data-insert="$enter$"
+                title="Pasta drückt hier die Enter-Taste, z. B. um eine Adresse zu bestätigen">↵ Enter</button>
+              <button type="button" data-insert="$|$"
+                title="Nach dem Einfügen steht der Cursor an dieser Stelle">▏Cursor hier</button>
+            </div>
             <span class="hint" id="char-count"></span>
           </div>
-          <textarea id="text" spellcheck="true" placeholder="Text des Bausteins. Variablen und Eingabefelder rechts anklicken."></textarea>
+          <textarea id="text" spellcheck="true" placeholder="Text des Bausteins. Tasten wie Tab und Enter über die Leiste oben, Variablen und Eingabefelder rechts."></textarea>
           <p class="hint error" id="text-problem" hidden></p>
           <div class="field-options" id="field-options" hidden>
             <span class="caps">Eingabefelder</span>
@@ -114,7 +122,7 @@
       </div>
 
       <aside class="placeholders" id="placeholders-pane">
-        <h3>Variablen</h3>
+        <h3>Einfügen</h3>
         <p class="hint">Klicken fügt an der Cursorposition ein. <code>{{…}}</code> wird automatisch ersetzt, <code>[[…]]</code> beim Einfügen abgefragt.</p>
         <div id="placeholders"></div>
       </aside>
