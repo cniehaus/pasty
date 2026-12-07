@@ -103,7 +103,8 @@ fn image_file(id: u64) -> String {
 }
 
 fn write_index(dir: &Path, entries: &[Entry]) -> Result<(), String> {
-    let json = serde_json::to_vec(entries).map_err(|e| e.to_string())?;
+    // Indented, so the file is readable when opened by hand.
+    let json = serde_json::to_vec_pretty(entries).map_err(|e| e.to_string())?;
     let temp = dir.join(INDEX_TEMP_FILE);
     fs::write(&temp, json).map_err(|e| e.to_string())?;
     fs::rename(&temp, dir.join(INDEX_FILE)).map_err(|e| e.to_string())
