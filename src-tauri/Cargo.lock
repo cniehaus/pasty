@@ -2923,7 +2923,7 @@ dependencies = [
 
 [[package]]
 name = "pasta"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "arboard",
  "clipboard-win",
