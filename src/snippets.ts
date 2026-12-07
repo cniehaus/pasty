@@ -8,8 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { SHORTCUT_DEFAULTS, formatShortcut } from "./shortcut-format";
 import {
-  CURSOR_MARK,
-  cursorMark,
+  appendPreview,
   type Library,
   type Folder,
   type SharedSnippets,
@@ -41,6 +40,7 @@ import {
   useProfile,
   usedVars,
   usableSnippet,
+  withoutKeyMarks,
 } from "./snippet-model";
 
 const SAVE_DELAY_MS = 400;
@@ -342,7 +342,9 @@ function renderList() {
     }
     const excerpt = document.createElement("span");
     excerpt.className = "excerpt";
-    excerpt.textContent = s.unsupported ? "Nicht unterstützt" : s.text.replace(/\s+/g, " ").trim() || "–";
+    excerpt.textContent = s.unsupported
+      ? "Nicht unterstützt"
+      : withoutKeyMarks(s.text, " ⇥ ", " ↵ ").replace(/\s+/g, " ").trim() || "–";
     const where = document.createElement("span");
     where.className = "where";
     if (showFolder) where.textContent = isShared(s) ? s.folder : folderName(s.folder);
@@ -573,19 +575,7 @@ function updateDerived(s: Snippet) {
   if (!filled.trim()) {
     preview.textContent = "–";
   } else {
-    for (const part of filled.split(/(\[\[[^[\]\n]+\]\]|\$\|\$)/g)) {
-      const field = /^\[\[([^[\]\n]+)\]\]$/.exec(part);
-      if (part === CURSOR_MARK) {
-        preview.append(cursorMark());
-      } else if (field) {
-        const mark = document.createElement("mark");
-        mark.textContent = field[1].trim().replace(/_/g, " ");
-        mark.title = "Eingabefeld – wird beim Einfügen abgefragt";
-        preview.append(mark);
-      } else {
-        preview.append(part);
-      }
-    }
+    appendPreview(preview, filled, "Eingabefeld – wird beim Einfügen abgefragt");
   }
 
   const problem = triggerProblem(s);
@@ -639,6 +629,13 @@ function renderPlaceholders(s: Snippet | undefined) {
   }
   card("Eingabefeld", "Wird beim Einfügen abgefragt, z. B. Name oder Thema", "[[Name]]", () =>
     insertAtCursor("[[Feldname]]", "Feldname"),
+  );
+  // Pasta extension (not espanso): keys between the pieces of the text.
+  card("Tab drücken", "Springt ins nächste Feld, z. B. vom Betreff in den Mailtext", "$tab$", () =>
+    insertAtCursor("$tab$"),
+  );
+  card("Enter drücken", "Bestätigt z. B. eine Adresse; Chat-Programme schicken damit ab", "$enter$", () =>
+    insertAtCursor("$enter$"),
   );
   // Profile (settings): the same on every snippet, filled per computer.
   const profile = getGlobalVars();

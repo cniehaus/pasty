@@ -516,3 +516,35 @@ test.describe("searching, history and emoji", () => {
     await expect(page.locator("#search")).toHaveValue("");
   });
 });
+
+test("a snippet with key marks is sent with its marks; preview and statistics show the keys", async ({ page }) => {
+  await mockPicker(page, {
+    own: [snippet("mail", ";vertretung", "hel@kgs-rastede.eu$tab$$tab$Vertretungen, [[Tag]]$tab$Guten Morgen$|$\n\n", {
+      title: "Vertretungsmail",
+    })],
+  });
+  await expect(page.locator("#preview kbd.key-mark")).toHaveText(["⇥ Tab", "⇥ Tab", "⇥ Tab"]);
+  // The list shows the title, not the raw text with its marks.
+  await expect(page.locator(".item .title")).toHaveText(["Vertretungsmail"]);
+  await page.keyboard.press("Enter");
+  await page.getByRole("textbox", { name: "Tag" }).fill("Montag");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => calls(page, "insert_text")).toEqual([{
+    text: "hel@kgs-rastede.eu$tab$$tab$Vertretungen, Montag$tab$Guten Morgen\n\n",
+    back: 2,
+  }]);
+  await expect.poll(() => calls(page, "record_use")).toEqual([
+    // 18 + 20 + 14 characters: the marks don't count.
+    expect.objectContaining({ key: "Eigene/;vertretung", chars: 52 }),
+  ]);
+});
+
+test("an expansion with key marks keeps them and moves the cursor only in the last piece", async ({ page }) => {
+  await mockPicker(page, {
+    own: [snippet("subject", ";betreff", "Betreff $|$$tab$Hallo")],
+  });
+  await expand(page, 7, ";betreff", " ");
+  await expect.poll(() => calls(page, "insert_expansion")).toEqual([
+    { id: 7, text: "Betreff $tab$Hallo ", back: 0 },
+  ]);
+});

@@ -49,18 +49,29 @@ mod native {
                 }
             }
 
-            let item = NSPasteboardItem::new();
-            let transient = NSString::from_str("org.nspasteboard.TransientType");
-            if !item.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
-                || !item.setString_forType(&NSString::from_str("Pasta"), &transient)
-            {
-                return Err("Der Baustein konnte nicht vorbereitet werden.".into());
-            }
-            let items = NSArray::from_retained_slice(&[ProtocolObject::from_retained(item)]);
+            let items = text_items(text)?;
             let Some(revision) = replace(board, expected, &items)? else {
                 return Ok(None);
             };
             Ok(Some(Self { revision, previous }))
+        }
+
+        /// The next piece of a snippet, unless someone copied meanwhile.
+        pub fn replace(&mut self, text: &str) -> Result<Option<isize>, String> {
+            self.replace_on(&NSPasteboard::generalPasteboard(), text)
+        }
+
+        fn replace_on(
+            &mut self,
+            board: &NSPasteboard,
+            text: &str,
+        ) -> Result<Option<isize>, String> {
+            let items = text_items(text)?;
+            let written = replace(board, self.revision, &items)?;
+            if let Some(revision) = written {
+                self.revision = revision;
+            }
+            Ok(written)
         }
 
         pub fn restore(self) -> Result<(), String> {
@@ -77,6 +88,22 @@ mod native {
                 &NSArray::from_retained_slice(&self.previous),
             )
         }
+    }
+
+    /// Pasta's text, marked as transient so clipboard histories skip it.
+    fn text_items(
+        text: &str,
+    ) -> Result<Retained<NSArray<ProtocolObject<dyn NSPasteboardWriting>>>, String> {
+        let item = NSPasteboardItem::new();
+        let transient = NSString::from_str("org.nspasteboard.TransientType");
+        if !item.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
+            || !item.setString_forType(&NSString::from_str("Pasta"), &transient)
+        {
+            return Err("Der Baustein konnte nicht vorbereitet werden.".into());
+        }
+        Ok(NSArray::from_retained_slice(&[
+            ProtocolObject::from_retained(item),
+        ]))
     }
 
     fn replace(
@@ -136,6 +163,32 @@ mod native {
 
         #[test]
         #[ignore = "requires an accessible macOS pasteboard server"]
+        fn later_pieces_replace_the_temporary_text_and_the_original_comes_back() {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let kind = unsafe { NSPasteboardTypeString };
+            let text = |board: &NSPasteboard| board.stringForType(kind).unwrap().to_string();
+            write_text(&board, "original");
+            let mut temporary = Temporary::put_on(&board, "an@x.de", board.changeCount())
+                .unwrap()
+                .unwrap();
+            let revision = temporary.replace_on(&board, "Betreff").unwrap().unwrap();
+            assert_eq!(revision, board.changeCount());
+            assert_eq!(temporary.revision, revision);
+            assert_eq!(text(&board), "Betreff");
+            assert!(temporary.restore_on(&board).unwrap().is_some());
+            assert_eq!(text(&board), "original");
+
+            // A copy between two pieces is never overwritten.
+            let mut temporary = Temporary::put_on(&board, "an@x.de", board.changeCount())
+                .unwrap()
+                .unwrap();
+            write_text(&board, "new copy");
+            assert!(temporary.replace_on(&board, "Betreff").unwrap().is_none());
+            assert_eq!(text(&board), "new copy");
+        }
+
+        #[test]
+        #[ignore = "requires an accessible macOS pasteboard server"]
         fn leaves_a_copy_made_while_preparing_to_paste_in_place() {
             let board = NSPasteboard::pasteboardWithUniqueName();
             write_text(&board, "original");
@@ -175,14 +228,22 @@ mod native {
             // Read and replace under the same Windows clipboard lock, so the
             // revision we return belongs to our write, even on a busy system.
             let previous = snapshot()?;
-            let transient = raw::register_format("ExcludeClipboardContentFromMonitorProcessing")
-                .ok_or("Das Zwischenablageformat konnte nicht registriert werden.")?;
-            raw::set_string(text).map_err(err)?;
-            raw::set_without_clear(transient.get(), &[0; 4]).map_err(err)?;
+            write_text(text)?;
             Ok(Some(Self {
                 revision: super::revision(),
                 previous,
             }))
+        }
+
+        /// The next piece of a snippet, unless someone copied meanwhile.
+        pub fn replace(&mut self, text: &str) -> Result<Option<isize>, String> {
+            let _guard = Clipboard::new_attempts(5).map_err(err)?;
+            if super::revision() != self.revision {
+                return Ok(None);
+            }
+            write_text(text)?;
+            self.revision = super::revision();
+            Ok(Some(self.revision))
         }
 
         pub fn restore(self) -> Result<(), String> {
@@ -196,6 +257,15 @@ mod native {
             }
             Ok(())
         }
+    }
+
+    /// Pasta's text, marked so clipboard monitors skip it. Needs the
+    /// clipboard to be open.
+    fn write_text(text: &str) -> Result<(), String> {
+        let transient = raw::register_format("ExcludeClipboardContentFromMonitorProcessing")
+            .ok_or("Das Zwischenablageformat konnte nicht registriert werden.")?;
+        raw::set_string(text).map_err(err)?;
+        raw::set_without_clear(transient.get(), &[0; 4]).map_err(err)
     }
 
     fn snapshot() -> Result<Vec<(u32, Vec<u8>)>, String> {
@@ -247,6 +317,10 @@ mod native {
 
     impl Temporary {
         pub fn put(_: &str, _: isize) -> Result<Option<Self>, String> {
+            Ok(None)
+        }
+
+        pub fn replace(&mut self, _: &str) -> Result<Option<isize>, String> {
             Ok(None)
         }
 

@@ -5,6 +5,9 @@
 // A snippet text uses espanso's syntax:
 //   {{name}}   variable, defined in `vars` (date, random, echo, choice …)
 //   [[Feld]]   input field, asked for when the snippet is used
+//   $|$        cursor position after inserting
+// and, as a Pasta extension espanso doesn't know:
+//   $tab$ $enter$   key pressed between pieces of the text (paste.rs)
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Shortcuts } from "./shortcut-format";
@@ -335,17 +338,35 @@ export function render(text: string, vars: readonly Var[], time = Date.now(), va
 /** espanso's cursor mark: after inserting, the cursor goes here. */
 export const CURSOR_MARK = "$|$";
 
+/** Pasta extension: keys pressed between the pieces of a snippet. */
+export const KEY_MARKS = {
+  "$tab$": { label: "⇥ Tab", title: "Pasta drückt hier Tab, z. B. um ins nächste Feld zu springen" },
+  "$enter$": { label: "↵ Enter", title: "Pasta drückt hier die Eingabetaste (in Chat-Programmen wird damit abgeschickt)" },
+} as const;
+
+type KeyMark = keyof typeof KEY_MARKS;
+
+const isKeyMark = (part: string): part is KeyMark => Object.hasOwn(KEY_MARKS, part);
+
+/** The text without key marks, e.g. for a stamp or a character count. */
+export function withoutKeyMarks(text: string, tab = "", enter = ""): string {
+  return text.replaceAll("$tab$", tab).replaceAll("$enter$", enter);
+}
+
 /**
  * Removes the cursor mark from a rendered text and counts the characters
  * after it: the cursor moves back that far after pasting. Characters as
- * the user sees them (an emoji or "é" is one arrow key press).
+ * the user sees them (an emoji or "é" is one arrow key press). Only within
+ * the last piece: a key mark after it (another field) means no move.
  */
 export function placeCursor(text: string): { text: string; back: number } {
   const at = text.indexOf(CURSOR_MARK);
   if (at < 0) return { text, back: 0 };
   const after = text.slice(at + CURSOR_MARK.length).replaceAll(CURSOR_MARK, "");
+  const result = text.slice(0, at) + after;
+  if (Object.keys(KEY_MARKS).some((mark) => after.includes(mark))) return { text: result, back: 0 };
   const segments = [...new Intl.Segmenter("de", { granularity: "grapheme" }).segment(after)];
-  return { text: text.slice(0, at) + after, back: segments.length };
+  return { text: result, back: segments.length };
 }
 
 /** How previews show the cursor mark. */
@@ -354,6 +375,34 @@ export function cursorMark(): HTMLElement {
   mark.className = "cursor-mark";
   mark.title = "Hier steht der Cursor nach dem Einfügen ($|$)";
   return mark;
+}
+
+const PREVIEW_PARTS = /(\[\[[^[\]\n]+\]\]|\$\|\$|\$tab\$|\$enter\$)/g;
+
+/**
+ * Shows a rendered snippet: input fields highlighted, the cursor position
+ * and pressed keys marked.
+ */
+export function appendPreview(preview: HTMLElement, text: string, fieldTitle = "") {
+  for (const part of text.split(PREVIEW_PARTS)) {
+    const field = /^\[\[([^[\]\n]+)\]\]$/.exec(part);
+    if (part === CURSOR_MARK) {
+      preview.append(cursorMark());
+    } else if (isKeyMark(part)) {
+      const key = document.createElement("kbd");
+      key.className = "key-mark";
+      key.textContent = KEY_MARKS[part].label;
+      key.title = KEY_MARKS[part].title;
+      preview.append(key);
+    } else if (field) {
+      const mark = document.createElement("mark");
+      mark.textContent = field[1].trim().replace(/_/g, " ");
+      if (fieldTitle) mark.title = fieldTitle;
+      preview.append(mark);
+    } else if (part) {
+      preview.append(part);
+    }
+  }
 }
 
 /** The snippet's own definition, else a global one (profile). */
@@ -367,7 +416,8 @@ function findVar(vars: readonly Var[], name: string): Var | undefined {
  */
 export function resolveForStamp(text: string, vars: readonly Var[], values: Record<string, string>): { text: string; vars: Var[] } {
   const dates = vars.filter((v) => v.type === "date");
-  const resolved = text
+  // A stamp is text on the picture: Tab becomes a space, Enter a new line.
+  const resolved = withoutKeyMarks(text, " ", "\n")
     .replaceAll(CURSOR_MARK, "")
     .replace(FIELD_PATTERN, (match, raw: string) => values[raw.trim()] ?? match)
     .replace(VAR_PATTERN, (match, name: string) => {

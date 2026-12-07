@@ -349,3 +349,42 @@ test("labels, statistics keys and profile values", async ({ page }) => {
   expect(result.profile).toEqual(["Maria", "", "", ""]);
   expect(result.uniqueIds).toBe(500);
 });
+
+test("key marks: the cursor only moves within the last piece; stamps and counts leave them out", async ({ page }) => {
+  const result = await page.evaluate(async (url) => {
+    const { snippets: s } = await import(url) as Units;
+    s.setGlobalVars([]);
+    const preview = document.createElement("div");
+    s.appendPreview(preview, "an@x.de$tab$$tab$Betreff [[Ort]]$tab$Hallo$|$!$enter$", "Feld");
+    return {
+      lastPiece: s.placeCursor("Betreff$tab$Hallo $|$!"),
+      earlierPiece: s.placeCursor("Betreff $|$$tab$Hallo"),
+      beforeEnter: s.placeCursor("Hallo$|$!$enter$"),
+      plain: s.withoutKeyMarks("a$tab$b$enter$c"),
+      spelled: s.withoutKeyMarks("a$tab$b$enter$c", "\t", "\n"),
+      stamp: s.resolveForStamp("Raum$tab$1$enter$Ende $TAB$", [], {}).text,
+      preview: [...preview.childNodes].map((n) =>
+        n instanceof HTMLElement ? `<${n.tagName.toLowerCase()} ${n.className}|${n.textContent}|${n.title}>` : n.textContent),
+    };
+  }, units);
+  expect(result.lastPiece).toEqual({ text: "Betreff$tab$Hallo !", back: 1 });
+  expect(result.earlierPiece).toEqual({ text: "Betreff $tab$Hallo", back: 0 });
+  // Enter afterwards: the cursor would move in whatever follows.
+  expect(result.beforeEnter).toEqual({ text: "Hallo!$enter$", back: 0 });
+  expect(result.plain).toBe("abc");
+  expect(result.spelled).toBe("a\tb\nc");
+  // Only the exact marks count.
+  expect(result.stamp).toBe("Raum 1\nEnde $TAB$");
+  expect(result.preview).toEqual([
+    "an@x.de",
+    "<kbd key-mark|⇥ Tab|Pasta drückt hier Tab, z. B. um ins nächste Feld zu springen>",
+    "<kbd key-mark|⇥ Tab|Pasta drückt hier Tab, z. B. um ins nächste Feld zu springen>",
+    "Betreff ",
+    "<mark |Ort|Feld>",
+    "<kbd key-mark|⇥ Tab|Pasta drückt hier Tab, z. B. um ins nächste Feld zu springen>",
+    "Hallo",
+    "<span cursor-mark||Hier steht der Cursor nach dem Einfügen ($|$)>",
+    "!",
+    "<kbd key-mark|↵ Enter|Pasta drückt hier die Eingabetaste (in Chat-Programmen wird damit abgeschickt)>",
+  ]);
+});

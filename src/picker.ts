@@ -20,7 +20,8 @@ import {
   choiceVars,
   inputFields,
   CURSOR_MARK,
-  cursorMark,
+  appendPreview,
+  withoutKeyMarks,
   loadLibrary,
   loadProfile,
   placeCursor,
@@ -162,7 +163,7 @@ async function expand(id: number, trigger: string, separator: string | null) {
     const { text, back } = placeCursor(render(template, vars, Date.now(), values) + (separator ?? ""));
     submitted = true;
     const outcome = await invoke<string>("insert_expansion", { id, text, back });
-    if (outcome === "pasted") recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length - trigger.length);
+    if (outcome === "pasted") recordUse(c.key, snippetLabel(c.snippet), c.folder, withoutKeyMarks(text).length - trigger.length);
   } catch (e) {
     console.error(e);
     if (!submitted) await invoke("insert_expansion", { id, text: original }).catch(console.error);
@@ -181,7 +182,7 @@ async function insertSnippet(c: Choice) {
   const { text, back } = placeCursor(render(c.snippet.text, c.snippet.vars, Date.now(), values));
   const outcome = await invoke<string>("insert_text", { text, back });
   // Typed: nothing (picked from a list); saved: the whole text.
-  if (outcome === "pasted") recordUse(c.key, snippetLabel(c.snippet), c.folder, text.length);
+  if (outcome === "pasted") recordUse(c.key, snippetLabel(c.snippet), c.folder, withoutKeyMarks(text).length);
 }
 
 // ------------------------------------------------------------- history ---
@@ -334,7 +335,7 @@ function listItem(item: Choice | Entry): HTMLButtonElement {
     const { snippet } = item;
     const trigger = snippet.trigger.trim();
     const title = snippet.title.trim();
-    const firstLine = snippet.text.replaceAll(CURSOR_MARK, "").trim().split(/\r?\n/, 1)[0].trim();
+    const firstLine = withoutKeyMarks(snippet.text.replaceAll(CURSOR_MARK, ""), " ", "\n").trim().split(/\r?\n/, 1)[0].trim();
     button.append(
       span("title", (title && title !== trigger ? title : firstLine) || "Ohne Titel"),
       span("trigger", trigger),
@@ -402,18 +403,7 @@ function updateSelection() {
     return;
   }
   $("preview-title").textContent = `${item.folder}${item.uses ? ` · ${item.uses}× verwendet` : ""}`;
-  for (const part of render(item.snippet.text, item.snippet.vars).split(/(\[\[[^[\]\n]+\]\]|\$\|\$)/g)) {
-    const field = /^\[\[([^[\]\n]+)\]\]$/.exec(part);
-    if (part === CURSOR_MARK) {
-      preview.append(cursorMark());
-    } else if (field) {
-      const mark = document.createElement("mark");
-      mark.textContent = field[1].trim().replace(/_/g, " ");
-      preview.append(mark);
-    } else {
-      preview.append(part);
-    }
-  }
+  appendPreview(preview, render(item.snippet.text, item.snippet.vars));
 }
 
 async function insert() {

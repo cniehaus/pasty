@@ -3,6 +3,11 @@
 //! Cmd+V / Ctrl+V. The previous clipboard content (text or image) is put
 //! back afterwards.
 //!
+//! A snippet may contain key marks: `$tab$` and `$enter$` (a Pasta
+//! extension, not espanso). The text between them is pasted piece by piece,
+//! with real Tab / Return presses in between, e.g. to fill in recipient,
+//! subject and text of a new mail in one go.
+//!
 //! On macOS, simulating keys needs the "Accessibility" permission
 //! (System Settings → Privacy & Security → Accessibility). Without it the
 //! text stays on the clipboard and the user pastes it themselves.
@@ -17,6 +22,11 @@ const ACTIVATE_DELAY: Duration = Duration::from_millis(180);
 const RESTORE_DELAY: Duration = Duration::from_millis(900);
 /// Time for the target app to insert the text before the cursor moves.
 const CURSOR_DELAY: Duration = Duration::from_millis(150);
+/// Time for the target app to read a piece from the clipboard before the
+/// next piece replaces it.
+const PIECE_DELAY: Duration = Duration::from_millis(350);
+/// Time for the target app to act on Tab or Return (e.g. move the focus).
+const KEY_DELAY: Duration = Duration::from_millis(200);
 
 /// Serializes Pasta's own paste operations, including their delayed restores.
 static PASTE_LOCK: Mutex<()> = Mutex::new(());
@@ -31,6 +41,60 @@ pub enum Outcome {
     Pasted,
     OnClipboard(Fallback),
     ClipboardChanged,
+    /// A snippet with key marks stopped part way (focus lost or keys
+    /// refused after the first piece); the clipboard is restored.
+    Interrupted,
+}
+
+/// A key Pasta presses between the pieces of a snippet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Tab,
+    Enter,
+}
+
+const KEY_MARKS: [(&str, Key); 2] = [("$tab$", Key::Tab), ("$enter$", Key::Enter)];
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Text(String),
+    Key(Key),
+}
+
+/// Splits a snippet at its key marks; empty pieces are left out.
+fn steps(text: &str) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let mut rest = text;
+    loop {
+        let next = KEY_MARKS
+            .iter()
+            .filter_map(|&(mark, key)| rest.find(mark).map(|at| (at, mark.len(), key)))
+            .min_by_key(|&(at, ..)| at);
+        let Some((at, len, key)) = next else {
+            if !rest.is_empty() {
+                steps.push(Step::Text(rest.into()));
+            }
+            return steps;
+        };
+        if at > 0 {
+            steps.push(Step::Text(rest[..at].into()));
+        }
+        steps.push(Step::Key(key));
+        rest = &rest[at + len..];
+    }
+}
+
+/// The snippet as one text for pasting by hand: Tab and line break instead
+/// of the keys.
+fn plain(steps: &[Step]) -> String {
+    steps
+        .iter()
+        .map(|step| match step {
+            Step::Text(text) => text.as_str(),
+            Step::Key(Key::Tab) => "\t",
+            Step::Key(Key::Enter) => "\n",
+        })
+        .collect()
 }
 
 /// What to insert.
@@ -46,6 +110,10 @@ pub enum Content {
 
 /// Inserts text, restoring the original clipboard if it still belongs to us.
 pub fn insert(text: String, target: Option<Target>, back: usize) -> Result<Outcome, String> {
+    let steps = steps(&text);
+    if steps.iter().any(|step| matches!(step, Step::Key(_))) {
+        return paste_steps_with(&mut NativePaste, &PASTE_LOCK, &steps, target, back);
+    }
     paste(Content::Text(text), target, true, back)
 }
 
@@ -83,10 +151,18 @@ trait PasteBackend {
         text: &str,
         expected: isize,
     ) -> Result<Option<(isize, Self::Temporary)>, String>;
+    /// Replaces Pasta's temporary text with the next piece, unless someone
+    /// copied meanwhile; returns the new revision.
+    fn replace_temporary(
+        &mut self,
+        temporary: &mut Self::Temporary,
+        text: &str,
+    ) -> Result<Option<isize>, String>;
     fn put_on_clipboard(&mut self, content: Content) -> Result<(), String>;
     fn is_frontmost(&self, target: Self::Target) -> bool;
     fn send_paste(&mut self, target: Self::Target) -> bool;
     fn send_left(&mut self, target: Self::Target, count: usize) -> bool;
+    fn send_key(&mut self, target: Self::Target, key: Key) -> bool;
     fn wait(&mut self, duration: Duration);
     fn restore(&mut self, temporary: Self::Temporary) -> Result<(), String>;
 }
@@ -150,6 +226,108 @@ fn paste_with<B: PasteBackend>(
     Ok(Outcome::Pasted)
 }
 
+/// Pastes the pieces of a snippet with key presses in between. Before each
+/// step the target must still be in front and the clipboard still Pasta's.
+/// Until something reached the target, failures leave the whole snippet on
+/// the clipboard as usual; later ones stop and restore the clipboard.
+fn paste_steps_with<B: PasteBackend>(
+    backend: &mut B,
+    lock: &Mutex<()>,
+    steps: &[Step],
+    target: Option<B::Target>,
+    back: usize,
+) -> Result<Outcome, String> {
+    let _operation = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let original = backend.revision();
+    let target = backend.ready_target(target);
+    if backend.revision() != original {
+        return Ok(Outcome::ClipboardChanged);
+    }
+    let target = match target {
+        Ok(target) => target,
+        Err(reason) => {
+            backend.put_on_clipboard(Content::Text(plain(steps)))?;
+            return Ok(Outcome::OnClipboard(reason));
+        }
+    };
+
+    let mut temporary: Option<B::Temporary> = None;
+    let mut revision = original;
+    let mut started = false;
+    for step in steps {
+        if backend.revision() != revision {
+            return Ok(Outcome::ClipboardChanged);
+        }
+        let reason = if !backend.is_frontmost(target) {
+            Some(Fallback::Focus)
+        } else {
+            let sent = match step {
+                Step::Text(text) => {
+                    let written = match temporary.as_mut() {
+                        Some(temporary) => backend.replace_temporary(temporary, text)?,
+                        None => backend.put_temporary(text, revision)?.map(|(r, t)| {
+                            temporary = Some(t);
+                            r
+                        }),
+                    };
+                    let Some(written) = written else {
+                        return Ok(Outcome::ClipboardChanged);
+                    };
+                    revision = written;
+                    // Checked again: the write may have moved the focus.
+                    backend.is_frontmost(target) && backend.send_paste(target) && {
+                        backend.wait(PIECE_DELAY);
+                        true
+                    }
+                }
+                Step::Key(key) => {
+                    backend.send_key(target, *key) && {
+                        backend.wait(KEY_DELAY);
+                        true
+                    }
+                }
+            };
+            (!sent).then_some(Fallback::InputRejected)
+        };
+        if let Some(reason) = reason {
+            if !started {
+                if backend.revision() == revision {
+                    backend.put_on_clipboard(Content::Text(plain(steps)))?;
+                }
+                return Ok(Outcome::OnClipboard(reason));
+            }
+            restore_if_unchanged(backend, temporary, revision);
+            return Ok(Outcome::Interrupted);
+        }
+        started = true;
+    }
+
+    // `$|$` applies to the last piece only (see placeCursor in TS).
+    if back > 0
+        && matches!(steps.last(), Some(Step::Text(_)))
+        && backend.is_frontmost(target)
+        && backend.revision() == revision
+    {
+        let _ = backend.send_left(target, back);
+    }
+    backend.wait(RESTORE_DELAY.saturating_sub(PIECE_DELAY));
+    restore_if_unchanged(backend, temporary, revision);
+    Ok(Outcome::Pasted)
+}
+
+fn restore_if_unchanged<B: PasteBackend>(
+    backend: &mut B,
+    temporary: Option<B::Temporary>,
+    revision: isize,
+) {
+    if let Some(temporary) = temporary
+        && backend.revision() == revision
+        && let Err(e) = backend.restore(temporary)
+    {
+        log::warn!("clipboard not restored: {e}");
+    }
+}
+
 struct NativePaste;
 
 impl PasteBackend for NativePaste {
@@ -173,6 +351,14 @@ impl PasteBackend for NativePaste {
             .map(|temporary| (temporary.revision, temporary)))
     }
 
+    fn replace_temporary(
+        &mut self,
+        temporary: &mut Self::Temporary,
+        text: &str,
+    ) -> Result<Option<isize>, String> {
+        temporary.replace(text)
+    }
+
     fn put_on_clipboard(&mut self, content: Content) -> Result<(), String> {
         put_on_clipboard(content)
     }
@@ -187,6 +373,10 @@ impl PasteBackend for NativePaste {
 
     fn send_left(&mut self, target: Target, count: usize) -> bool {
         platform::send_left(target, count)
+    }
+
+    fn send_key(&mut self, target: Target, key: Key) -> bool {
+        platform::send_key(target, key)
     }
 
     fn wait(&mut self, duration: Duration) {
@@ -278,6 +468,10 @@ mod tests {
         copy_after_write: bool,
         fail_restore: bool,
         waits: Vec<Duration>,
+        /// Clipboard text at each simulated paste.
+        pasted: Vec<String>,
+        /// Tab and Return are refused (Cmd+V still works).
+        deny_special_keys: bool,
     }
 
     impl<'a> MockPaste<'a> {
@@ -297,7 +491,17 @@ mod tests {
                 copy_after_write: false,
                 fail_restore: false,
                 waits: Vec::new(),
+                pasted: Vec::new(),
+                deny_special_keys: false,
             }
+        }
+
+        fn insert_steps(&mut self, text: &str, back: usize) -> Outcome {
+            paste_steps_with(self, self.lock, &steps(text), Some(1), back).unwrap()
+        }
+
+        fn key_names(&self) -> Vec<&'static str> {
+            self.keys.iter().map(|(name, _)| *name).collect()
         }
 
         fn copy(&mut self, text: &str) {
@@ -356,6 +560,17 @@ mod tests {
             }
             Ok(Some((revision, previous)))
         }
+        fn replace_temporary(
+            &mut self,
+            _temporary: &mut String,
+            text: &str,
+        ) -> Result<Option<isize>, String> {
+            if self.refuse_temporary {
+                return Ok(None);
+            }
+            self.copy(text);
+            Ok(Some(self.revision))
+        }
         fn put_on_clipboard(&mut self, content: Content) -> Result<(), String> {
             match content {
                 Content::Text(text) => self.copy(&text),
@@ -373,6 +588,20 @@ mod tests {
                 return false;
             }
             self.keys.push(("paste", target));
+            self.pasted.push(self.text.clone());
+            true
+        }
+        fn send_key(&mut self, target: u8, key: Key) -> bool {
+            if self.deny_keys || self.deny_special_keys {
+                return false;
+            }
+            self.keys.push((
+                match key {
+                    Key::Tab => "tab",
+                    Key::Enter => "enter",
+                },
+                target,
+            ));
             true
         }
         fn send_left(&mut self, target: u8, count: usize) -> bool {
@@ -645,6 +874,190 @@ mod tests {
         let mut backend = MockPaste::new(&lock);
         assert!(matches!(backend.insert("snippet", 0), Outcome::Pasted));
     }
+
+    // ------------------------------------------------------ key marks ---
+
+    #[test]
+    fn key_marks_split_a_snippet_into_pieces_and_keys() {
+        use Step::{Key as K, Text as T};
+        assert_eq!(
+            steps("a@b.de$tab$$tab$Betreff$tab$Hallo\n\n$enter$"),
+            [
+                T("a@b.de".into()),
+                K(Key::Tab),
+                K(Key::Tab),
+                T("Betreff".into()),
+                K(Key::Tab),
+                T("Hallo\n\n".into()),
+                K(Key::Enter),
+            ]
+        );
+        assert_eq!(steps("ohne Marken $|$"), [T("ohne Marken $|$".into())]);
+        assert_eq!(steps(""), []);
+        assert_eq!(steps("$enter$"), [K(Key::Enter)]);
+        // Only the exact, lower-case marks.
+        assert_eq!(steps("$TAB$ $tab $"), [T("$TAB$ $tab $".into())]);
+        assert_eq!(plain(&steps("a$tab$b$enter$c")), "a\tb\nc");
+    }
+
+    #[test]
+    fn pieces_are_pasted_with_keys_in_between_then_the_clipboard_is_restored() {
+        let lock = Mutex::new(());
+        let mut paste = MockPaste::new(&lock);
+        let outcome = paste.insert_steps(
+            "hel@kgs-rastede.eu$tab$$tab$Vertretungen, Montag$tab$Guten Morgen\n\n",
+            0,
+        );
+        assert!(matches!(outcome, Outcome::Pasted));
+        assert_eq!(
+            paste.key_names(),
+            ["paste", "tab", "tab", "paste", "tab", "paste"]
+        );
+        assert_eq!(
+            paste.pasted,
+            [
+                "hel@kgs-rastede.eu",
+                "Vertretungen, Montag",
+                "Guten Morgen\n\n"
+            ]
+        );
+        assert_eq!(paste.text, "original");
+        // Each piece and key gets time to arrive before the next step.
+        assert_eq!(
+            paste.waits,
+            [
+                PIECE_DELAY,
+                KEY_DELAY,
+                KEY_DELAY,
+                PIECE_DELAY,
+                KEY_DELAY,
+                PIECE_DELAY,
+                RESTORE_DELAY - PIECE_DELAY
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cursor_only_moves_back_in_a_last_text_piece() {
+        let lock = Mutex::new(());
+        let mut paste = MockPaste::new(&lock);
+        paste.insert_steps("Betreff$tab$Hallo !", 2);
+        assert_eq!(paste.key_names(), ["paste", "tab", "paste", "left", "left"]);
+
+        let mut paste = MockPaste::new(&lock);
+        paste.insert_steps("Betreff$enter$", 2);
+        assert_eq!(paste.key_names(), ["paste", "enter"]);
+    }
+
+    #[test]
+    fn only_keys_need_no_clipboard() {
+        let lock = Mutex::new(());
+        let mut paste = MockPaste::new(&lock);
+        assert!(matches!(
+            paste.insert_steps("$tab$$enter$", 0),
+            Outcome::Pasted
+        ));
+        assert_eq!(paste.key_names(), ["tab", "enter"]);
+        assert_eq!((paste.text.as_str(), paste.revision), ("original", 1));
+    }
+
+    #[test]
+    fn a_focus_change_part_way_stops_and_restores_the_clipboard() {
+        let lock = Mutex::new(());
+        let mut paste = MockPaste::new(&lock);
+        paste.on_wait = |paste, _| paste.frontmost = 2;
+        let outcome = paste.insert_steps("an@x.de$tab$Betreff$tab$Text", 0);
+        assert!(matches!(outcome, Outcome::Interrupted));
+        // Nothing is typed into the other window.
+        assert_eq!(paste.key_names(), ["paste"]);
+        assert_eq!(paste.text, "original");
+    }
+
+    #[test]
+    fn refused_keys_part_way_stop_and_restore_the_clipboard() {
+        let lock = Mutex::new(());
+        let mut paste = MockPaste::new(&lock);
+        paste.deny_special_keys = true;
+        assert!(matches!(
+            paste.insert_steps("an@x.de$tab$Betreff", 0),
+            Outcome::Interrupted
+        ));
+        assert_eq!(paste.key_names(), ["paste"]);
+        assert_eq!(paste.text, "original");
+    }
+
+    #[test]
+    fn before_anything_arrives_the_whole_snippet_stays_on_the_clipboard() {
+        let lock = Mutex::new(());
+        let mut paste = MockPaste::new(&lock);
+        paste.no_permission = true;
+        assert!(matches!(
+            paste.insert_steps("a$tab$b$enter$", 0),
+            Outcome::OnClipboard(Fallback::Permission)
+        ));
+        assert_eq!(paste.text, "a\tb\n");
+
+        let mut paste = MockPaste::new(&lock);
+        paste.frontmost = 2;
+        assert!(matches!(
+            paste.insert_steps("a$tab$b", 0),
+            Outcome::OnClipboard(Fallback::Focus)
+        ));
+        assert_eq!(paste.text, "a\tb");
+
+        let mut paste = MockPaste::new(&lock);
+        paste.deny_keys = true;
+        assert!(matches!(
+            paste.insert_steps("a$tab$b", 0),
+            Outcome::OnClipboard(Fallback::InputRejected)
+        ));
+        assert_eq!(paste.text, "a\tb");
+        assert!(paste.keys.is_empty());
+
+        // Starting with a key: refused before anything arrived.
+        let mut paste = MockPaste::new(&lock);
+        paste.deny_special_keys = true;
+        assert!(matches!(
+            paste.insert_steps("$tab$b", 0),
+            Outcome::OnClipboard(Fallback::InputRejected)
+        ));
+        assert_eq!(paste.text, "\tb");
+    }
+
+    #[test]
+    fn a_copy_part_way_stops_and_is_kept() {
+        let lock = Mutex::new(());
+        let mut paste = MockPaste::new(&lock);
+        paste.on_wait = |paste, _| paste.copy("copied meanwhile");
+        assert!(matches!(
+            paste.insert_steps("a$tab$b", 0),
+            Outcome::ClipboardChanged
+        ));
+        assert_eq!(paste.key_names(), ["paste"]);
+        assert_eq!(paste.text, "copied meanwhile");
+
+        // The native write refuses the next piece for the same reason.
+        let mut paste = MockPaste::new(&lock);
+        paste.on_wait = |paste, _| paste.refuse_temporary = true;
+        assert!(matches!(
+            paste.insert_steps("a$tab$b", 0),
+            Outcome::ClipboardChanged
+        ));
+        assert_eq!(paste.key_names(), ["paste", "tab"]);
+    }
+
+    #[test]
+    fn a_focus_change_caused_by_writing_a_piece_sends_nothing_more() {
+        let lock = Mutex::new(());
+        let mut paste = MockPaste::new(&lock);
+        paste.switch_on_write = true;
+        assert!(matches!(
+            paste.insert_steps("a$tab$b", 0),
+            Outcome::OnClipboard(Fallback::InputRejected)
+        ));
+        assert!(paste.keys.is_empty());
+        assert_eq!(paste.text, "a\tb");
+    }
 }
 
 // ---------------------------------------------------------------- macOS ---
@@ -666,6 +1079,8 @@ mod platform {
     const KEY_V: u16 = 9;
     const KEY_DELETE: u16 = 51;
     const KEY_LEFT: u16 = 123;
+    const KEY_TAB: u16 = 48;
+    const KEY_RETURN: u16 = 36;
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -748,6 +1163,14 @@ mod platform {
     pub fn send_left(target: Target, count: usize) -> bool {
         (0..count).all(|_| is_frontmost(target) && tap_key(target, KEY_LEFT, CGEventFlags::empty()))
     }
+
+    pub fn send_key(target: Target, key: super::Key) -> bool {
+        let code = match key {
+            super::Key::Tab => KEY_TAB,
+            super::Key::Enter => KEY_RETURN,
+        };
+        is_frontmost(target) && tap_key(target, code, CGEventFlags::empty())
+    }
 }
 
 // -------------------------------------------------------------- Windows ---
@@ -759,7 +1182,7 @@ mod platform {
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{
             INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-            SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LEFT, VK_V,
+            SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LEFT, VK_RETURN, VK_TAB, VK_V,
         },
         WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow},
     };
@@ -859,6 +1282,15 @@ mod platform {
         is_frontmost(target) && send(&inputs) as usize == inputs.len()
     }
 
+    pub fn send_key(target: Target, which: super::Key) -> bool {
+        let vk = match which {
+            super::Key::Tab => VK_TAB,
+            super::Key::Enter => VK_RETURN,
+        };
+        let inputs = [key(vk, false), key(vk, true)];
+        is_frontmost(target) && send(&inputs) as usize == inputs.len()
+    }
+
     pub fn send_paste(target: Target) -> bool {
         if !is_frontmost(target) {
             return false;
@@ -907,6 +1339,9 @@ mod platform {
         false
     }
     pub fn send_left(_target: Target, _count: usize) -> bool {
+        false
+    }
+    pub fn send_key(_target: Target, _key: super::Key) -> bool {
         false
     }
 }

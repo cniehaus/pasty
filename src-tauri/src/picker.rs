@@ -245,6 +245,14 @@ fn report(app: &AppHandle, outcome: Result<Outcome, String>) -> Result<&'static 
             crate::notice::info(app, "In der Zwischenablage", &message);
             Ok("clipboard")
         }
+        Outcome::Interrupted => {
+            crate::notice::info(
+                app,
+                "Einfügen abgebrochen",
+                "Das Fenster hat während des Einfügens gewechselt oder das System hat Tastendrücke abgelehnt. Ein Teil des Bausteins ist schon eingefügt.",
+            );
+            Ok("interrupted")
+        }
         Outcome::ClipboardChanged => {
             crate::notice::info(
                 app,

@@ -7,6 +7,20 @@ body {
   margin: 0;
 }
 
+/* A key Pasta presses between pieces of a snippet ($tab$, $enter$). */
+.key-mark {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 0.85em;
+  line-height: 1.35;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  white-space: nowrap;
+}
+
 /* Where the cursor ends up after inserting (espanso's $|$). */
 .cursor-mark {
   display: inline-block;

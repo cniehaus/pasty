@@ -195,3 +195,38 @@ test("the shortcut hint explains alias conflicts and which snippet wins", async 
   await page.getByRole("option", { name: /Teamgruß/ }).click();
   await expect(hint).toContainText("„;hallO“ bleibt beim Tippen stehen");
 });
+
+test("the snippet list shows key marks as ⇥ and ↵", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        async invoke(command: string) {
+          switch (command) {
+            case "plugin:event|listen":
+              return 1;
+            case "get_library":
+              return {
+                folders: [{ id: "Mail.yml", name: "Mail", extra: {} }],
+                snippets: [{ id: "m", folder: "Mail.yml", title: "VMail", trigger: "@@vmail", aliases: [],
+                  text: "hel@kgs-rastede.eu$tab$$tab$Vertretungen$tab$Guten Morgen$enter$\n\n", vars: [],
+                  formFields: null, extra: {}, unsupported: "" }],
+                settings: { sharedFolder: "" },
+              };
+            case "shared_snippets":
+              return { snippets: [], status: "", ok: true };
+            case "get_profile":
+              return [];
+            case "take_new_snippet":
+              return null;
+            default:
+              throw new Error(`Unexpected Tauri command: ${command}`);
+          }
+        },
+      },
+    });
+  });
+  await page.goto("/snippets.html");
+  await expect(page.locator(".excerpt").first())
+    .toHaveText("hel@kgs-rastede.eu ⇥ ⇥ Vertretungen ⇥ Guten Morgen ↵");
+});

@@ -90,6 +90,8 @@ Stand: 05.12.2026 (Entwicklungsstand nach 0.1.27)
   - [ ] `propagate_case` (`alh` → although, `Alh` → Although)
   - [x] Variable `clipboard` (Inhalt der Zwischenablage einfügen)
   - [x] Cursorposition `$|$` nach dem Einfügen
+  - [x] Tasten zwischen Textteilen: `$tab$`, `$enter$` (Pasta-Erweiterung, z. B. Empfänger, Betreff und Text einer neuen Mail in einem Baustein)
+  - [ ] `$tab$`/`$enter$` in Outlook (klassisch und neu), Thunderbird und Apple Mail unter macOS und Windows ausprobieren
   - [x] Unterordner im gemeinsamen Ordner (espanso liest sie mit)
   - [ ] `global_vars` einer Datei
   - [ ] `markdown` / `html` (formatierte Bausteine, z. B. Signatur mit Link) – ggf. mit Bild
