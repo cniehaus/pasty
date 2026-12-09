@@ -21,7 +21,7 @@ test("rapid captures keep the newest 20 thumbnails and preserve undo on retained
               subscriptions.set(args.event, args.handler);
               return args.handler;
             case "list_captures":
-              return [...captures];
+              return captures.map((id) => ({ id, time: null }));
             case "load_annotations":
               return annotations.get(args.id) ?? null;
             case "save_annotations":
@@ -164,7 +164,7 @@ test("thumbnails can be reordered by dragging and ticked ones are saved as a num
             case "plugin:event|listen":
               return args.handler;
             case "list_captures":
-              return [...captures];
+              return captures.map((id) => ({ id, time: null }));
             case "reorder_captures":
               captures = args.ids as number[];
               return;
@@ -283,7 +283,7 @@ test("annotations can be selected, moved and deleted together with one undo per 
             case "plugin:event|listen":
               return 1;
             case "list_captures":
-              return [1];
+              return [{ id: 1, time: null }];
             case "load_annotations":
               return JSON.stringify([40, 100, 160].map((x, index) => ({
                 kind: "marker", id: `marker-${index}`, label: String(index + 1),
@@ -374,4 +374,94 @@ test("annotations can be selected, moved and deleted together with one undo per 
   expect(await markerPositions()).toEqual([]);
   await page.locator("#undo").click();
   expect(await markerPositions()).toEqual(initial);
+});
+
+test("stamps can use each capture's own capture time", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Local times, so the expected text doesn't depend on the time zone.
+    const times: Record<number, number | null> = {
+      1: new Date(2024, 0, 15, 9, 30).getTime(),
+      2: new Date(2025, 2, 20, 16, 45).getTime(),
+      3: null, // e.g. opened from the clipboard history
+    };
+    const saved = new Map<number, string>();
+    Object.assign(window, {
+      savedAnnotations: saved,
+      __TAURI_INTERNALS__: {
+        convertFileSrc: () => "/test-stamp-capture.svg",
+        transformCallback: () => 1,
+        async invoke(command: string, args: { id: number; json: string }) {
+          switch (command) {
+            case "plugin:event|listen":
+              return 1;
+            case "list_captures":
+              return [1, 2, 3].map((id) => ({ id, time: times[id] }));
+            case "load_annotations":
+              return saved.get(args.id) ?? null;
+            case "save_annotations":
+              saved.set(args.id, args.json);
+              return;
+            case "get_library":
+              return { folders: [], snippets: [], settings: {} };
+            case "shared_snippets":
+              return { snippets: [], status: "", ok: true };
+            case "get_profile":
+              return [];
+            default:
+              // Clipboard and statistics don't matter here.
+              return null;
+          }
+        },
+      },
+    });
+  });
+  await page.route("**/test-stamp-capture.svg*", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="white"/></svg>',
+  }));
+  const errors: Error[] = [];
+  page.on("pageerror", (e) => errors.push(e));
+  await page.goto("/editor.html");
+
+  const now = page.locator('[data-stamp-clock="now"]');
+  const capture = page.locator('[data-stamp-clock="capture"]');
+  const preview = page.locator('[data-stamp-choice="0"] .preview');
+  const thumb = (id: number) => page.locator(`#thumbs [data-id="${id}"]`);
+
+  await page.locator('[data-tool="stamp"]').click();
+  // The newest image has no known capture time: only "now" is possible.
+  await expect(thumb(3)).toHaveAttribute("aria-selected", "true");
+  await expect(capture).toBeDisabled();
+  await expect(now).toHaveAttribute("aria-checked", "true");
+
+  await thumb(1).click();
+  await capture.click();
+  await expect(capture).toHaveAttribute("aria-checked", "true");
+  await expect(preview).toHaveText("15.01.2024, 09:30");
+
+  await thumb(2).click();
+  await expect(capture).toHaveAttribute("aria-checked", "true");
+  await expect(preview).toHaveText("20.03.2025, 16:45");
+
+  await page.locator("#stage .konvajs-content").click({ position: { x: 20, y: 20 } });
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { savedAnnotations: Map<number, string> }).savedAnnotations.get(2) ?? null,
+  )).toContain('"stampClock":"capture"');
+  const stamp = await page.evaluate(() =>
+    JSON.parse((window as unknown as { savedAnnotations: Map<number, string> }).savedAnnotations.get(2)!)[0],
+  );
+  expect(stamp.time).toBe(await page.evaluate(() => new Date(2025, 2, 20, 16, 45).getTime()));
+
+  // Back to "now": the selected stamp follows.
+  await now.click();
+  await expect(preview).not.toHaveText("20.03.2025, 16:45");
+
+  await thumb(3).click();
+  await expect(capture).toBeDisabled();
+  await expect(now).toHaveAttribute("aria-checked", "true");
+
+  await thumb(1).click();
+  await capture.click();
+  await expect(preview).toHaveText("15.01.2024, 09:30");
+  expect(errors).toEqual([]);
 });

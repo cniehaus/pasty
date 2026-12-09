@@ -51,7 +51,7 @@ Stand: 05.12.2026 (Entwicklungsstand nach 0.1.27)
 - [x] Größe **XL** für alle Werkzeuge
 - [x] **Stempel** (Datum/Uhrzeit, jeder Textbaustein, mit Eingabefeldern)
 - [x] Arbeitsfläche wächst mit, wenn etwas über den Bildrand ragt
-- [ ] Stempel optional mit dem **Zeitpunkt der Aufnahme** statt „jetzt“
+- [x] Stempel optional mit dem **Zeitpunkt der Aufnahme** statt „jetzt“
 - [ ] **Texterkennung (OCR)**: Text im Bildschirmfoto markieren/kopieren, automatisch schwärzen – Bedarf klären
 - [x] macOS: Während der Editor offen ist, Dock-Symbol und eigene Menüleiste
       (Über Pasta, Bearbeiten, Fenster) und Erreichbarkeit per ⌘-Tab

@@ -7,16 +7,20 @@
 use image::RgbaImage;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-use crate::{capture, notice, overlay, store::ImageStore};
+use crate::{
+    capture, notice, overlay,
+    store::{CaptureInfo, ImageStore},
+};
 
 const LABEL: &str = "editor";
 const MIN_SIZE: (f64, f64) = (960.0, 600.0);
 const DEFAULT_SIZE: (f64, f64) = (1240.0, 800.0);
 
-/// Adds a finished capture and shows it in the editor.
-pub fn open(app: &AppHandle, image: &RgbaImage) -> Result<(), String> {
+/// Adds an image and shows it in the editor. `time` is when it was
+/// captured, if known; stamps can show it instead of the current time.
+pub fn open(app: &AppHandle, image: &RgbaImage, time: Option<i64>) -> Result<(), String> {
     let png = capture::encode_png(image)?;
-    let id = app.state::<ImageStore>().add_capture(png);
+    let id = app.state::<ImageStore>().add_capture(png, time);
     log::info!("capture {id}: {}x{} px", image.width(), image.height());
 
     match app.get_webview_window(LABEL) {
@@ -31,10 +35,11 @@ pub fn open(app: &AppHandle, image: &RgbaImage) -> Result<(), String> {
     }
 }
 
-/// A new capture: shows it in the editor and adds it to the clipboard
-/// history (in the background, so the editor isn't kept waiting).
-pub fn open_capture(app: &AppHandle, image: &RgbaImage) -> Result<(), String> {
-    open(app, image)?;
+/// A new capture, taken at `time` (ms since 1970): shows it in the editor
+/// and adds it to the clipboard history (in the background, so the editor
+/// isn't kept waiting).
+pub fn open_capture(app: &AppHandle, image: &RgbaImage, time: i64) -> Result<(), String> {
+    open(app, image, Some(time))?;
     let (app, image) = (app.clone(), image.clone());
     std::thread::spawn(move || crate::history::add_capture(&app, &image));
     Ok(())
@@ -82,7 +87,6 @@ fn focus(window: &tauri::WebviewWindow) {
 
 // Commands used by the editor page.
 
-/// Capture ids, oldest first.
 /// Opens the system print dialog for the editor page, whose print styles
 /// show only the annotated image.
 #[tauri::command]
@@ -90,9 +94,10 @@ pub async fn print_editor(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|e| e.to_string())
 }
 
+/// Captures in strip order, with their capture times.
 #[tauri::command]
-pub fn list_captures(app: AppHandle) -> Vec<u32> {
-    app.state::<ImageStore>().captures()
+pub fn list_captures(app: AppHandle) -> Vec<CaptureInfo> {
+    app.state::<ImageStore>().capture_infos()
 }
 
 /// New order of the film strip (drag and drop in the editor).

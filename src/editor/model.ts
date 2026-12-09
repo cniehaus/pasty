@@ -37,6 +37,7 @@ export interface Style {
   /** Variables used by `stampText` (espanso `vars`). */
   stampVars: Var[];
   stampBackground: StampBackground;
+  stampClock: StampClock;
 }
 
 interface Base {
@@ -148,10 +149,14 @@ export interface Highlight extends Base {
 /** Light box behind the stamp, or none (letters get a white outline). */
 export type StampBackground = "light" | "none";
 
+/** Moment for a stamp's date variables: when it is placed, or when the picture was taken. */
+export type StampClock = "now" | "capture";
+
 /**
  * Stamp from a snippet; (x, y) is the top-left corner. Input fields are
  * filled in when it is placed; date variables are evaluated with `time`,
- * the moment it was placed, so switching the format keeps the moment. The
+ * the moment it was placed or the capture time (see `stampClock`), so
+ * switching the format keeps the moment. The
  * text is stored, so the stamp stays the same when the snippet changes.
  */
 export interface Stamp extends Base {
@@ -159,6 +164,7 @@ export interface Stamp extends Base {
   stampText: string;
   stampVars: Var[];
   stampBackground: StampBackground;
+  stampClock: StampClock;
   /** Milliseconds since 1970. */
   time: number;
 }
@@ -193,7 +199,7 @@ export const STYLE_KEYS: Record<Kind, readonly (keyof Style)[]> = {
   crop: [],
   orient: [],
   highlight: ["highlightColor"],
-  stamp: ["color", "size", "stampText", "stampVars", "stampBackground"],
+  stamp: ["color", "size", "stampText", "stampVars", "stampBackground", "stampClock"],
 };
 
 export const HIGHLIGHT_COLORS = [
@@ -289,6 +295,7 @@ export const DEFAULT_STYLE: Style = {
   stampText: BUILTIN_STAMPS[0].text,
   stampVars: BUILTIN_STAMPS[0].vars,
   stampBackground: "light",
+  stampClock: "now",
 };
 
 export const MAGNIFIER_COLOR = "#ffffff";

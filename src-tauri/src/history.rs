@@ -393,7 +393,8 @@ pub async fn history_open_editor(app: AppHandle, id: u64) -> Result<(), String> 
     };
     let image = image::RgbaImage::from_raw(width as u32, height as u32, bytes)
         .ok_or("Das Bild konnte nicht gelesen werden.")?;
-    crate::editor::open(&app, &image)
+    // Copied, not captured: the capture time is unknown.
+    crate::editor::open(&app, &image, None)
 }
 
 #[tauri::command]

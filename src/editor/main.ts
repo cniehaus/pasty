@@ -51,6 +51,7 @@ import {
   type RedactMode,
   type Size,
   type StampBackground,
+  type StampClock,
   type Style,
   type TextBackground,
   type TextNote,
@@ -94,6 +95,14 @@ interface Doc {
   history: History<readonly Annotation[]>;
   selectedIds: Set<string>;
   thumb: string;
+  /** When the picture was taken (ms since 1970); null if unknown. */
+  captureTime: number | null;
+}
+
+/** A capture as listed by the Rust store. */
+interface CaptureInfo {
+  id: number;
+  time: number | null;
 }
 
 const IS_MAC = navigator.userAgent.includes("Mac");
@@ -126,7 +135,7 @@ const TOOL_HINTS: Record<Tool, string> = {
   redact: "Ziehen macht einen Bereich unkenntlich. Schwärzen ist am sichersten.",
   magnifier: "Klicken setzt eine Lupe. An den Ecken ziehen ändert die Größe.",
   highlight: "Ziehen markiert einen Bereich wie mit einem Leuchtstift. Die Schrift darunter bleibt lesbar.",
-  stamp: "Klicken setzt einen Stempel. Datum und Uhrzeit sind die von jetzt. Eigene Vorlagen gibt es in den Einstellungen (⌘,).",
+  stamp: "Klicken setzt einen Stempel. Datum und Uhrzeit sind die von jetzt oder die der Aufnahme. Eigene Vorlagen gibt es in den Einstellungen (⌘,).",
   crop: "Rahmen an den Anfassern anpassen oder verschieben. ↩ übernimmt, Esc bricht ab. Beschriftungen außerhalb bleiben erhalten.",
 };
 
@@ -419,6 +428,11 @@ function setStyle(change: Partial<Style>) {
     update(a.id, { label: convertMarkerLabel(a.label, change.markerKind) });
     return;
   }
+  // A selected stamp switches to the moment of the new clock.
+  if (change.stampClock && a?.kind === "stamp") {
+    update(a.id, stampMoment(change.stampClock));
+    return;
+  }
   const relevant = a ? styleFor(a.kind, change) : {};
   if (a && Object.keys(relevant).length > 0) {
     update(a.id, relevant);
@@ -531,7 +545,7 @@ function redo() {
 
 // ------------------------------------------------------------ documents ---
 
-async function loadDoc(id: number): Promise<Doc> {
+async function loadDoc({ id, time }: CaptureInfo): Promise<Doc> {
   const image = new Image();
   image.crossOrigin = "anonymous"; // keeps the canvas exportable
   image.src = storedImageUrl(`capture-${id}.png`);
@@ -555,6 +569,7 @@ async function loadDoc(id: number): Promise<Doc> {
     history: new History<readonly Annotation[]>(saved),
     selectedIds: new Set(),
     thumb: image.src,
+    captureTime: time,
   };
 }
 
@@ -591,11 +606,11 @@ async function removeDoc(id: number) {
 function syncCaptures(selectNewest: boolean) {
   // Loading an image can outlast the next capture or removal.
   captureSync = captureSync.then(async () => {
-    const ids = await invoke<number[]>("list_captures");
+    const captures = await invoke<CaptureInfo[]>("list_captures");
     const nextDocs: Doc[] = [];
-    for (const id of ids) {
+    for (const capture of captures) {
       try {
-        nextDocs.push(docs.find((d) => d.id === id) ?? await loadDoc(id));
+        nextDocs.push(docs.find((d) => d.id === capture.id) ?? await loadDoc(capture));
       } catch (e) {
         toast(`Aufnahme konnte nicht geladen werden: ${e}`, true);
       }
@@ -1241,6 +1256,7 @@ function buildPanels() {
   });
   $("#edit-templates").addEventListener("click", () => void showSnippets());
   on("[data-stamp-background]", (el) => setStyle({ stampBackground: el.dataset.stampBackground as StampBackground }));
+  on("[data-stamp-clock]", (el) => setStyle({ stampClock: el.dataset.stampClock as StampClock }));
   on("[data-text-background]", (el) => setStyle({ textBackground: el.dataset.textBackground as TextBackground }));
   $("#bold").addEventListener("click", () => setStyle({ bold: !style.bold }));
   $("#text-smaller").addEventListener("click", () => setStyle({ textSize: stepTextSize(style.textSize, -1) }));
@@ -1424,9 +1440,16 @@ function updatePanels() {
   check("[data-redact-mode]", (el) => el.dataset.redactMode === style.redactMode);
   check("[data-marker-kind]", (el) => el.dataset.markerKind === style.markerKind);
   check("[data-stamp-choice]", (el) => stampChoices[Number(el.dataset.stampChoice)]?.text === style.stampText);
-  // Previews show the selected stamp's moment, else now.
+  // Previews show the selected stamp's moment, else the one a new stamp gets.
   const current = selected();
-  const stampTime = current?.kind === "stamp" ? current.time : Date.now();
+  const moment = current?.kind === "stamp" ? current : stampMoment(style.stampClock);
+  const stampTime = moment.time;
+  check("[data-stamp-clock]", (el) => el.dataset.stampClock === moment.stampClock);
+  const captureClock = $<HTMLButtonElement>('[data-stamp-clock="capture"]');
+  captureClock.disabled = doc?.captureTime == null;
+  captureClock.title = captureClock.disabled
+    ? "Für dieses Bild ist keine Aufnahmezeit bekannt (z. B. aus dem Verlauf geöffnet)."
+    : "Datum und Uhrzeit, zu denen das Bild aufgenommen wurde";
   document.querySelectorAll<HTMLElement>("[data-stamp-choice] .preview").forEach((el) => {
     const choice = stampChoices[Number(el.parentElement!.dataset.stampChoice)];
     if (choice) el.textContent = renderSnippet(choice.text, choice.vars, stampTime);
@@ -1588,6 +1611,17 @@ function currentStampChoice(): StampChoice | undefined {
   return stampChoices.find((c) => c.text === style.stampText);
 }
 
+/**
+ * Clock and moment for a stamp on the current capture: the capture time if
+ * asked for and known, else now.
+ */
+function stampMoment(clock: StampClock): { stampClock: StampClock; time: number } {
+  const captureTime = doc?.captureTime;
+  return clock === "capture" && captureTime != null
+    ? { stampClock: "capture", time: captureTime }
+    : { stampClock: "now", time: Date.now() };
+}
+
 /** Places a stamp; input fields and choices are asked for first. */
 async function placeStamp(p: Point) {
   const choice = currentStampChoice();
@@ -1599,7 +1633,7 @@ async function placeStamp(p: Point) {
   await refreshClipboard();
   const { text, vars } = resolveForStamp(style.stampText, style.stampVars, values);
   const { color, size } = style;
-  const time = Date.now();
+  const { stampClock, time } = stampMoment(style.stampClock);
   commit([
     ...annotations(),
     {
@@ -1612,6 +1646,7 @@ async function placeStamp(p: Point) {
       stampText: text,
       stampVars: vars,
       stampBackground: style.stampBackground,
+      stampClock,
       time,
     },
   ]);

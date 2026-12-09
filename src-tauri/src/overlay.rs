@@ -76,8 +76,9 @@ pub fn capture_full_screen(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
+        let time = capture::now_ms();
         let result = capture::snapshot_monitor_under_cursor(&app)
-            .and_then(|snapshot| editor::open_capture(&app, &snapshot.image));
+            .and_then(|snapshot| editor::open_capture(&app, &snapshot.image, time));
         app.state::<OverlayState>()
             .busy
             .store(false, Ordering::Release);
@@ -105,13 +106,14 @@ pub fn capture_last_region(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
+        let time = capture::now_ms();
         let result = capture::snapshot_monitor_at(bounds).and_then(|snapshot| {
             let snapshot = snapshot.ok_or(
                 "Der Bildschirm der letzten Aufnahme ist nicht mehr da oder hat eine andere Auflösung. \
                  Bitte den Bereich neu auswählen.",
             )?;
             let image = capture::crop(&snapshot.image, region)?;
-            editor::open_capture(&app, &image)
+            editor::open_capture(&app, &image, time)
         });
         app.state::<OverlayState>()
             .busy
@@ -192,6 +194,7 @@ fn watchdog(app: &AppHandle, generation: u64) {
 
 fn freeze_and_open(app: &AppHandle) -> Result<(), String> {
     let started = Instant::now();
+    let time = capture::now_ms();
     let (snapshots, focused) = capture::snapshot_all_monitors(app)?;
     let captured = started.elapsed();
     // Encoding is the slow part; one thread per monitor.
@@ -222,6 +225,7 @@ fn freeze_and_open(app: &AppHandle) -> Result<(), String> {
             windows: window_regions(&snapshot, &windows),
             bounds: snapshot.bounds,
             image: snapshot.image,
+            time,
         })
         .collect();
     app.state::<ImageStore>().set_frozen(screens, pngs);
@@ -406,18 +410,20 @@ pub async fn finish_window(
     // their own; the frozen screen shows them as they were.
     app.state::<OverlayState>().remember(frozen.bounds, region);
     let own = frozen.windows.iter().any(|w| w.id == id && w.own);
-    let image = if own {
-        capture::crop(&frozen.image, region)?
+    // A window taken on its own shows that moment, not the frozen screen's.
+    let (image, time) = if own {
+        (capture::crop(&frozen.image, region)?, frozen.time)
     } else {
+        let time = capture::now_ms();
         match window_list::capture(id) {
-            Ok(image) => image,
+            Ok(image) => (image, time),
             Err(e) => {
                 log::warn!("window capture failed ({e}); using the frozen screen");
-                capture::crop(&frozen.image, region)?
+                (capture::crop(&frozen.image, region)?, frozen.time)
             }
         }
     };
-    editor::open_capture(&app, &image)
+    editor::open_capture(&app, &image, time)
 }
 
 #[tauri::command]
@@ -434,7 +440,7 @@ pub async fn finish_selection(
 
     app.state::<OverlayState>().remember(frozen.bounds, region);
     let image = capture::crop(&frozen.image, region)?;
-    editor::open_capture(&app, &image)
+    editor::open_capture(&app, &image, frozen.time)
 }
 
 #[cfg(test)]

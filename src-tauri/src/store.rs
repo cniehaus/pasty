@@ -22,6 +22,9 @@ pub struct FrozenScreen {
     pub image: RgbaImage,
     /// Where the monitor is, to capture the same region again later.
     pub bounds: crate::capture::MonitorBounds,
+    /// When the screen was frozen (ms since 1970): the capture time of
+    /// every region selected in it.
+    pub time: i64,
     /// Windows visible when the screen was frozen, front to back.
     pub windows: Vec<WindowRegion>,
 }
@@ -42,6 +45,15 @@ pub struct WindowRegion {
     pub own: bool,
 }
 
+/// A capture in the editor's film strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct CaptureInfo {
+    pub id: u32,
+    /// When the picture was taken (ms since 1970); `None` for images that
+    /// weren't captured by Pasta just now (e.g. from the clipboard history).
+    pub time: Option<i64>,
+}
+
 #[derive(Default)]
 pub struct ImageStore {
     /// Frozen monitors of the running selection, by overlay index.
@@ -50,6 +62,8 @@ pub struct ImageStore {
     next_capture_id: AtomicU32,
     /// Capture ids, oldest first.
     captures: Mutex<Vec<u32>>,
+    /// Capture time per capture id, where known.
+    times: Mutex<HashMap<u32, i64>>,
     /// Editor annotations per capture (JSON owned by the frontend), so they
     /// survive closing the editor window.
     annotations: Mutex<HashMap<u32, String>>,
@@ -95,9 +109,12 @@ impl ImageStore {
     /// Stores a finished capture (at the end of the strip) and returns its
     /// id. Drops the oldest captures beyond [`MAX_CAPTURES`]; ids grow with
     /// time, so "oldest" holds also after the user reordered the strip.
-    pub fn add_capture(&self, png: Vec<u8>) -> u32 {
+    pub fn add_capture(&self, png: Vec<u8>, time: Option<i64>) -> u32 {
         let id = self.next_capture_id.fetch_add(1, Ordering::Relaxed) + 1;
         self.insert(capture_path(id), png);
+        if let Some(time) = time {
+            self.times.lock().expect("store poisoned").insert(id, time);
+        }
         let dropped: Vec<u32> = {
             let mut captures = self.captures.lock().expect("store poisoned");
             captures.push(id);
@@ -147,6 +164,18 @@ impl ImageStore {
         self.captures.lock().expect("store poisoned").clone()
     }
 
+    /// Like [`Self::captures`], with each capture's time.
+    pub fn capture_infos(&self) -> Vec<CaptureInfo> {
+        let ids = self.captures();
+        let times = self.times.lock().expect("store poisoned");
+        ids.into_iter()
+            .map(|id| CaptureInfo {
+                id,
+                time: times.get(&id).copied(),
+            })
+            .collect()
+    }
+
     pub fn set_annotations(&self, id: u32, json: String) {
         // A debounced save can arrive after this capture was evicted or removed.
         let captures = self.captures.lock().expect("store poisoned");
@@ -169,6 +198,7 @@ impl ImageStore {
     fn forget(&self, id: u32) {
         self.remove(&capture_path(id));
         self.annotations.lock().expect("store poisoned").remove(&id);
+        self.times.lock().expect("store poisoned").remove(&id);
     }
 
     pub fn get(&self, path: &str) -> Option<Arc<Vec<u8>>> {
@@ -209,8 +239,8 @@ mod tests {
     #[test]
     fn captures_get_unique_ids_and_can_be_removed() {
         let store = ImageStore::default();
-        let a = store.add_capture(vec![1]);
-        let b = store.add_capture(vec![2]);
+        let a = store.add_capture(vec![1], None);
+        let b = store.add_capture(vec![2], None);
         assert_ne!(a, b);
         assert_eq!(store.get(&capture_path(b)).as_deref(), Some(&vec![2]));
 
@@ -221,10 +251,10 @@ mod tests {
     #[test]
     fn keeps_only_the_newest_captures() {
         let store = ImageStore::default();
-        let first = store.add_capture(vec![0]);
+        let first = store.add_capture(vec![0], None);
         store.set_annotations(first, "[]".into());
         let rest: Vec<u32> = (0..MAX_CAPTURES + 1)
-            .map(|i| store.add_capture(vec![i as u8]))
+            .map(|i| store.add_capture(vec![i as u8], None))
             .collect();
 
         let kept = store.captures();
@@ -238,7 +268,7 @@ mod tests {
     #[test]
     fn reorder_keeps_unknown_out_and_missing_at_the_end() {
         let store = ImageStore::default();
-        let [a, b, c] = [1, 2, 3].map(|i| store.add_capture(vec![i]));
+        let [a, b, c] = [1, 2, 3].map(|i| store.add_capture(vec![i], None));
         store.reorder_captures(&[c, 999, a, c]);
         assert_eq!(store.captures(), vec![c, a, b]);
     }
@@ -247,14 +277,14 @@ mod tests {
     fn eviction_drops_the_oldest_capture_even_after_reordering() {
         let store = ImageStore::default();
         let ids: Vec<u32> = (0..MAX_CAPTURES)
-            .map(|i| store.add_capture(vec![i as u8]))
+            .map(|i| store.add_capture(vec![i as u8], None))
             .collect();
         // Oldest capture moved to the end, the second oldest to the front.
         let mut order = ids[1..].to_vec();
         order.push(ids[0]);
         store.reorder_captures(&order);
 
-        let newest = store.add_capture(vec![0]);
+        let newest = store.add_capture(vec![0], None);
         let kept = store.captures();
         assert_eq!(kept.len(), MAX_CAPTURES);
         assert!(!kept.contains(&ids[0]));
@@ -274,6 +304,7 @@ mod tests {
                 width: w,
                 height: 2,
             },
+            time: 0,
             windows: Vec::new(),
         };
         store.set_frozen(vec![screen(2), screen(3)], vec![vec![0], vec![1]]);
@@ -295,6 +326,7 @@ mod tests {
                 width: 1,
                 height: 1,
             },
+            time: 0,
             windows,
         }
     }
@@ -340,7 +372,7 @@ mod tests {
     #[test]
     fn clearing_frozen_monitors_keeps_captures() {
         let store = ImageStore::default();
-        let id = store.add_capture(vec![7]);
+        let id = store.add_capture(vec![7], None);
         store.set_frozen(vec![screen(vec![])], vec![vec![0]]);
         assert_eq!(store.clear_frozen().len(), 1);
         assert!(store.get(&frozen_path(0)).is_none());
@@ -351,8 +383,8 @@ mod tests {
     #[test]
     fn annotations_are_kept_per_capture_and_removed_with_it() {
         let store = ImageStore::default();
-        let a = store.add_capture(vec![1]);
-        let b = store.add_capture(vec![2]);
+        let a = store.add_capture(vec![1], None);
+        let b = store.add_capture(vec![2], None);
         store.set_annotations(a, "[1]".into());
         store.set_annotations(b, "[2]".into());
         store.set_annotations(a, "[1,1]".into());
@@ -370,7 +402,7 @@ mod tests {
     #[test]
     fn removing_an_unknown_capture_changes_nothing() {
         let store = ImageStore::default();
-        let a = store.add_capture(vec![1]);
+        let a = store.add_capture(vec![1], None);
         store.remove_capture(a + 100);
         assert_eq!(store.captures(), [a]);
         assert!(store.get(&capture_path(a)).is_some());
@@ -379,18 +411,36 @@ mod tests {
     #[test]
     fn ids_are_not_reused_after_removal() {
         let store = ImageStore::default();
-        let a = store.add_capture(vec![1]);
+        let a = store.add_capture(vec![1], None);
         store.remove_capture(a);
-        let b = store.add_capture(vec![2]);
+        let b = store.add_capture(vec![2], None);
         assert!(b > a);
     }
 
     #[test]
     fn an_empty_order_keeps_the_strip() {
         let store = ImageStore::default();
-        let ids: Vec<u32> = (0..3).map(|i| store.add_capture(vec![i])).collect();
+        let ids: Vec<u32> = (0..3).map(|i| store.add_capture(vec![i], None)).collect();
         store.reorder_captures(&[]);
         assert_eq!(store.captures(), ids);
+    }
+
+    #[test]
+    fn capture_times_follow_the_strip_and_go_with_the_capture() {
+        let store = ImageStore::default();
+        let a = store.add_capture(vec![1], Some(1_000));
+        let b = store.add_capture(vec![2], None);
+        let c = store.add_capture(vec![3], Some(2_000));
+        store.reorder_captures(&[c, a, b]);
+        let info = |id, time| CaptureInfo { id, time };
+        assert_eq!(
+            store.capture_infos(),
+            [info(c, Some(2_000)), info(a, Some(1_000)), info(b, None)]
+        );
+
+        store.remove_capture(a);
+        assert!(store.times.lock().unwrap().get(&a).is_none());
+        assert_eq!(store.capture_infos(), [info(c, Some(2_000)), info(b, None)]);
     }
 
     #[test]

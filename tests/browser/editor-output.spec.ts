@@ -64,7 +64,7 @@ async function openEditor(page: Page, settings: { copyMaxSize?: number } = {}) {
             case "plugin:event|listen":
               return (args as { handler: number }).handler;
             case "list_captures":
-              return [1];
+              return [{ id: 1, time: null }];
             case "load_annotations":
               return null;
             case "save_annotations":

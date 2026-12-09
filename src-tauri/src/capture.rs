@@ -122,6 +122,13 @@ pub fn crop(image: &RgbaImage, region: Region) -> Result<RgbaImage, String> {
     )
 }
 
+/// The current time in ms since 1970, as stored for a capture.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 /// Encodes as PNG, favouring speed over file size.
 pub fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut png = Vec::new();
